@@ -1,0 +1,16 @@
+key,env,state,required
+DATABASE_URL,dev,有,必备
+SECRET_KEY,dev,有,必备
+SMTP_HOST,dev,可选,可选
+PORT,dev,有,可选
+FEATURE_X,dev,可选,可选
+DATABASE_URL,staging,有,必备
+SECRET_KEY,staging,缺,必备
+SMTP_HOST,staging,有,可选
+PORT,staging,可选,可选
+FEATURE_X,staging,可选,可选
+DATABASE_URL,test,缺,必备
+SECRET_KEY,test,缺,必备
+SMTP_HOST,test,可选,可选
+PORT,test,有,可选
+FEATURE_X,test,可选,可选

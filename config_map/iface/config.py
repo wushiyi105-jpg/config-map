@@ -2,6 +2,7 @@
 
 PRODUCT = {
   "name": "Config Map",
+  "scope": "local",
   "slug": "config-map",
   "pkg": "config_map",
   "cn": "配置矩阵",
