@@ -126,4 +126,4 @@ MIT。
 
 ## 作者
 
-罗之之 · GitHub [@wushiyi105-jpg](https://github.com/wushiyi105-jpg) · 15071889700
+John Abuhl · 邮箱 JohnAbuhl@outlook.com
