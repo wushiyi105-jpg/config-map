@@ -1,24 +1,31 @@
 {% extends "base.html" %}
 {% block title %}设置 · {{ p.name }}{% endblock %}
 {% block body %}
-<section class="pagehead">
-  <p class="eyebrow">本机设置</p>
-  <h1>先确认称呼和单位。</h1>
-  <p class="lede">这些设置只保存在本机 data/settings.json；模型 Key 单独加密，不写进这个文件的可读字段。</p>
-</section>
-<section class="grid two">
-  <article class="card">
-    <h2>工作资料</h2>
+<main class="shell narrow">
+  <section class="hero small">
+    <span class="rule">本机设置</span>
+    <h1>先确认称呼和团队。</h1>
+    <p class="deck">这些设置只保存在本机 data/settings.json；模型 Key 单独加密，不写进这个文件的可读字段。</p>
+  </section>
+
+  <section class="pad">
+    <h3>工作资料</h3>
     <form method="post" action="/app/settings">
-      <label>显示名<input name="display_name" value="{{ settings.display_name }}"></label>
-      <label>默认单位<input name="unit" value="{{ settings.unit }}"></label>
-      <div class="actionline"><button class="btn" type="submit">保存</button></div>
+      <label class="field"><span>显示名</span><input name="display_name" value="{{ settings.display_name }}"></label>
+      <label class="field"><span>默认负责团队</span><input name="unit" value="{{ settings.unit }}"></label>
+      <div class="actionline"><button class="btn" type="submit">保存设置</button></div>
     </form>
-  </article>
-  <article class="card">
-    <div class="cardhead"><h2>模型连接</h2><a class="textlink" href="/app/settings/ai">打开模型设置</a></div>
-    <p class="muted">{% if ai.configured %}已配置 {{ ai.model }}{% if ai.verified %}，已验证{% endif %}。{% else %}尚未配置完整。{% endif %}</p>
-    <p class="muted">Key 以 Fernet 密文保存，页面只显示末四位。</p>
-  </article>
-</section>
+    <p class="fine">这里只影响本机显示；换电脑后需要重新填写。</p>
+  </section>
+
+  <section class="pad" style="margin-top:18px">
+    <h3>模型连接</h3>
+    {% if ai.configured %}
+      <p>已配置 {{ ai.model }}{% if ai.verified %}，已验证{% endif %}；Key {{ ai.key_mask }}。</p>
+    {% else %}
+      <p class="empty">尚未配置完整。AI 助手会明确提示，不会用本地规则假装模型结果。</p>
+    {% endif %}
+    <a class="btn ghost" href="/app/settings/ai">打开模型设置</a>
+  </section>
+</main>
 {% endblock %}

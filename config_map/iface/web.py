@@ -1,22 +1,22 @@
 """FastAPI + Jinja 页面装配。"""
 from __future__ import annotations
 
-import csv
-import io
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config_map.adapters.db import init_db, store
+from config_map import __version__
+from config_map.adapters.db import RevisionConflict, init_db, store
 from config_map.adapters.model_api import OpenAICompatibleClient
 from config_map.app.assistant import generate_draft
-from config_map.app.service import execute
-from config_map.domain.reconcile import DomainError
+from config_map.app.service import DomainError, execute, sanitize_fields
+from config_map.domain.engine import pack_artifacts
 from config_map.iface.config import PRODUCT
 from config_map.iface.settings_store import SettingsError, SettingsStore
 from config_map.ports.model_client import ModelClient, ModelError
@@ -24,10 +24,10 @@ from config_map.ports.model_client import ModelClient, ModelError
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_PATH = ROOT / "data" / "settings.json"
 SLUG = PRODUCT.get("slug") or PRODUCT.get("repo") or "config-map"
-KIND = PRODUCT.get("kind") or SLUG
 settings_store = SettingsStore(SETTINGS_PATH)
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
 TEMPLATES.env.globals["p"] = PRODUCT
+TEMPLATES.env.globals["version"] = __version__
 
 app = FastAPI(title=PRODUCT["name"])
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
@@ -62,8 +62,72 @@ def _save_draft(text: str) -> dict[str, Any]:
     return draft
 
 
-def values(request: Request) -> dict[str, str]:
-    return {name: request.query_params.get(name, "") for name in request.query_params}
+def _form_fields(form: Any) -> dict[str, str]:
+    return {name: str(form.get(name, "") or "") for name in ("schema", "envs", "deprecated")}
+
+
+def _safe_values(fields: dict[str, Any]) -> dict[str, Any]:
+    """失败回显时不把环境值带回页面。"""
+    shown = dict(fields)
+    try:
+        shown["envs"] = sanitize_fields({**fields, "schema": fields.get("schema", "")})["envs"]
+    except DomainError:
+        shown["envs"] = ""
+    return shown
+
+
+def _workspace() -> dict[str, Any] | None:
+    return store.get_workspace()
+
+
+def _index_context(request: Request, values: dict[str, Any] | None = None,
+                   error: str | None = None, saved: bool = False) -> dict[str, Any]:
+    draft = None
+    draft_id = request.query_params.get("draft")
+    if draft_id:
+        rec = store.get(draft_id)
+        if rec and rec["kind"] == "assistant-draft":
+            draft = rec
+            if values is None:
+                values = rec["fields"]
+    ws = _workspace()
+    if values is None:
+        values = ws["fields"] if ws else PRODUCT["sample"]
+    return {"values": values, "records": store.list("config-map", 8), "error": error,
+            "saved": saved, "revision": ws["revision"] if ws else 0,
+            "has_draft": bool(ws), "draft": draft}
+
+
+def _render_index(request: Request, values: dict[str, Any] | None = None,
+                  error: str | None = None, saved: bool = False, status_code: int = 200):
+    return TEMPLATES.TemplateResponse(request, "index.html", _index_context(request, values, error, saved),
+                                      status_code=status_code)
+
+
+async def _submit(request: Request, save_only: bool) -> Any:
+    form = await request.form()
+    fields = _form_fields(form)
+    try:
+        base_revision = int(str(form.get("base_revision", "0")))
+    except ValueError:
+        base_revision = 0
+    if save_only:
+        try:
+            clean = sanitize_fields(fields)
+            revision = store.save_workspace(clean, base_revision)
+        except RevisionConflict as exc:
+            return TEMPLATES.TemplateResponse(request, "conflict.html", {
+                "p": PRODUCT, "current": exc.current, "values": _safe_values(fields),
+            }, status_code=409)
+        except DomainError as exc:
+            return _render_index(request, _safe_values(fields), str(exc), status_code=400)
+        return RedirectResponse(f"/app?saved=1&revision={revision}", status_code=303)
+    try:
+        data = execute(fields)
+        store.save("config-map", data["status"], data["fields"], data["result"], data["id"])
+    except DomainError as exc:
+        return _render_index(request, _safe_values(fields), str(exc), status_code=400)
+    return RedirectResponse(f"/app/records/{data['id']}", status_code=303)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -73,42 +137,20 @@ def landing(request: Request):
 
 
 @app.get("/app", response_class=HTMLResponse)
-def workbench(request: Request):
-    draft = None
-    vals = {}
-    draft_id = request.query_params.get("draft")
-    if draft_id:
-        rec = store.get(draft_id)
-        if rec and rec["kind"] == "assistant-draft":
-            draft = rec
-            vals = rec["fields"]
-    return TEMPLATES.TemplateResponse(request, "index.html", {
-        "values": vals, "records": store.list("config-map", 6), "draft": draft, "error": None,
-    })
+def workbench(request: Request, saved: int = 0):
+    ws = _workspace()
+    values = ws["fields"] if ws else PRODUCT["sample"]
+    return _render_index(request, values, saved=bool(saved))
 
 
 @app.post("/app/run")
 async def run_product(request: Request):
-    form = await request.form()
-    fields = {}
-    for item in PRODUCT["fields"]:
-        name = item["name"]
-        if item.get("type") == "file":
-            upload = form.get(name)
-            if upload and getattr(upload, "filename", ""):
-                fields[name] = {"filename": upload.filename, "size": 0}
-            else:
-                fields[name] = ""
-        else:
-            fields[name] = str(form.get(name, ""))
-    try:
-        data = execute(fields)
-        store.save("config-map", data["status"], data["fields"], data["result"], data["id"])
-    except DomainError as exc:
-        return TEMPLATES.TemplateResponse(request, "index.html", {
-            "values": fields, "records": store.list("config-map", 6), "draft": None, "error": str(exc),
-        }, status_code=400)
-    return RedirectResponse(f"/app/records/{data['id']}", status_code=303)
+    return await _submit(request, save_only=False)
+
+
+@app.post("/app/draft")
+async def save_draft_route(request: Request):
+    return await _submit(request, save_only=True)
 
 
 @app.get("/app/records", response_class=HTMLResponse)
@@ -116,38 +158,9 @@ def record_list(request: Request):
     return TEMPLATES.TemplateResponse(request, "list.html", {"records": store.list("config-map", 40)})
 
 
-@app.get("/app/records/{record_id}.md", response_class=PlainTextResponse)
-def export_md(record_id: str):
+def _record_or_404(record_id: str):
     rec = store.get(record_id)
-    if rec is None:
-        return PlainTextResponse("记录不存在", status_code=404)
-    return PlainTextResponse(_markdown(rec), media_type="text/markdown; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{record_id}.md"'})
-
-
-@app.get("/app/records/{record_id}.csv", response_class=PlainTextResponse)
-def export_csv(record_id: str):
-    rec = store.get(record_id)
-    if rec is None:
-        return PlainTextResponse("记录不存在", status_code=404)
-    content = rec["result"].get("artifact", {}).get("content", "")
-    if not content:
-        rows = [{"label": m["label"], "value": m["value"]} for m in rec["result"].get("metrics", [])]
-        out = io.StringIO()
-        w = csv.DictWriter(out, fieldnames=["label", "value"])
-        w.writeheader()
-        w.writerows(rows)
-        content = out.getvalue()
-    return PlainTextResponse(content, media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{record_id}.csv"'})
-
-
-@app.get("/app/records/{record_id}", response_class=HTMLResponse)
-def record_detail(request: Request, record_id: str):
-    rec = store.get(record_id)
-    if rec is None:
-        return PlainTextResponse("记录不存在", status_code=404)
-    return TEMPLATES.TemplateResponse(request, "record.html", {"rec": rec})
+    return rec
 
 
 def _markdown(rec: dict[str, Any]) -> str:
@@ -169,9 +182,57 @@ def _markdown(rec: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+@app.get("/app/records/{record_id}.md", response_class=PlainTextResponse)
+def export_md(record_id: str):
+    rec = _record_or_404(record_id)
+    if rec is None:
+        return PlainTextResponse("记录不存在", status_code=404)
+    return PlainTextResponse(_markdown(rec), media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{record_id}.md"'})
+
+
+@app.get("/app/records/{record_id}.csv", response_class=PlainTextResponse)
+def export_csv(record_id: str):
+    rec = _record_or_404(record_id)
+    if rec is None:
+        return PlainTextResponse("记录不存在", status_code=404)
+    content = rec["result"].get("artifacts", {}).get("matrix.csv") or rec["result"].get("artifact", {}).get("content", "")
+    return PlainTextResponse(content, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{record_id}.csv"'})
+
+
+@app.get("/app/records/{record_id}/download/{name}", response_class=Response)
+def download_artifact(record_id: str, name: str):
+    rec = _record_or_404(record_id)
+    if rec is None:
+        return PlainTextResponse("记录不存在", status_code=404)
+    artifacts = rec["result"].get("artifacts", {})
+    if name == "config-pack.zip":
+        data = pack_artifacts(artifacts)
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{record_id}-config-pack.zip"'})
+    if name not in artifacts:
+        return PlainTextResponse("产物不存在", status_code=404)
+    media = "text/markdown; charset=utf-8" if name.endswith(".md") else (
+        "application/json; charset=utf-8" if name.endswith(".json") else "text/plain; charset=utf-8")
+    return Response(artifacts[name], media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{record_id}-{name}"'})
+
+
+@app.get("/app/records/{record_id}", response_class=HTMLResponse)
+def record_detail(request: Request, record_id: str):
+    rec = _record_or_404(record_id)
+    if rec is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    return TEMPLATES.TemplateResponse(request, "record.html", {"rec": rec})
+
+
 @app.get("/app/assistant")
 def assistant_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": settings_store.ai_view(), "text": "", "proposal": None, "draft_id": "", "error": ""})
+    return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": settings_store.ai_view(),
+                                                                   "text": "", "proposal": None,
+                                                                   "draft_id": "", "error": ""})
 
 
 @app.post("/app/assistant")
@@ -180,10 +241,16 @@ def assistant_run(request: Request, text: str = Form("")):
     try:
         draft = _save_draft(text)
     except SettingsError as exc:
-        return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text, "proposal": None, "draft_id": "", "error": str(exc)})
+        return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text,
+                                                                       "proposal": None, "draft_id": "",
+                                                                       "error": str(exc)})
     except ModelError as exc:
-        return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text, "proposal": None, "draft_id": "", "error": exc.message})
-    return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text, "proposal": draft, "draft_id": draft["draft_id"], "error": ""})
+        return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text,
+                                                                       "proposal": None, "draft_id": "",
+                                                                       "error": exc.message})
+    return TEMPLATES.TemplateResponse(request, "assistant.html", {"p": PRODUCT, "ai": ai, "text": text,
+                                                                   "proposal": draft, "draft_id": draft["draft_id"],
+                                                                   "error": ""})
 
 
 @app.get("/app/me", response_class=HTMLResponse)
@@ -193,7 +260,8 @@ def me(request: Request):
 
 @app.get("/app/settings")
 def settings_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "settings.html", {"p": PRODUCT, "settings": load_settings(), "ai": settings_store.ai_view()})
+    return TEMPLATES.TemplateResponse(request, "settings.html", {"p": PRODUCT, "settings": load_settings(),
+                                                                 "ai": settings_store.ai_view()})
 
 
 @app.post("/app/settings")
@@ -204,7 +272,8 @@ def save_profile(display_name: str = Form("本机用户"), unit: str = Form("件
 
 @app.get("/app/settings/ai")
 def ai_settings_page(request: Request, saved: int = 0):
-    return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(), "error": "", "saved": bool(saved)})
+    return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(),
+                                                                     "error": "", "saved": bool(saved)})
 
 
 @app.post("/app/settings/ai")
@@ -217,13 +286,16 @@ def save_ai(base_url: str = Form(""), model: str = Form(""), api_key: str = Form
 def test_ai(request: Request):
     config = settings_store.ai_config()
     if config is None:
-        return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(), "error": "先保存 Base URL、模型名和 Key，再测试", "saved": False})
+        return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(),
+                                                                         "error": "先保存 Base URL、模型名和 Key，再测试",
+                                                                         "saved": False})
     try:
         build_model_client(config).test_connection()
     except (ModelError, SettingsError) as exc:
         message = exc.message if isinstance(exc, ModelError) else str(exc)
         settings_store.mark_test(False, message)
-        return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(), "error": message, "saved": False})
+        return TEMPLATES.TemplateResponse(request, "settings_ai.html", {"p": PRODUCT, "ai": settings_store.ai_view(),
+                                                                         "error": message, "saved": False})
     settings_store.mark_test(True)
     return RedirectResponse("/app/settings/ai?saved=1", status_code=303)
 
@@ -237,3 +309,16 @@ def delete_ai_key():
 @app.get("/help", response_class=HTMLResponse)
 def help_page(request: Request):
     return TEMPLATES.TemplateResponse(request, "help.html", {})
+
+
+@app.get("/health")
+def health():
+    return JSONResponse({"status": "ok", "version": __version__, "records": store.count()})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404:
+        return TEMPLATES.TemplateResponse(request, "not_found.html",
+                                          {"p": PRODUCT, "path": request.url.path}, status_code=404)
+    return JSONResponse({"error": str(exc.detail)}, status_code=exc.status_code)

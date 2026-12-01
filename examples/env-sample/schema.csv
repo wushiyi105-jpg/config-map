@@ -1,0 +1,7 @@
+key,required,aliases,owner
+DATABASE_URL,yes,DB_URL,platform
+SECRET_KEY,yes,,platform
+SMTP_HOST,no,MAIL_HOST,notify
+SMTP_PORT,no,MAIL_PORT,notify
+REGION,yes,REGION_CODE,platform
+FEATURE_X,no,,product

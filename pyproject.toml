@@ -1,11 +1,11 @@
 [project]
 name = "config-map"
-version = "0.1.1"
-description = "采购配置矩阵：对齐采购单与送货单，按箱规换算并导出差异。"
+version = "0.1.2"
+description = "环境配置矩阵：只比较键名，定位缺项、废弃项、重复和未登记键。"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-authors = [{name = "shiyi"}]
+authors = [{name = "罗之之"}]
 dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn>=0.30,<1",
@@ -40,3 +40,4 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 ignore = ["E501"]
+

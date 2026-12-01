@@ -3,42 +3,56 @@
 {% block body %}
 <main class="shell">
   <section class="hero small">
-    <span class="rule">{{ p.kicker }}</span>
-    <h1>{{ p.headline }}</h1>
-    <p class="deck">{{ p.deck }}</p>
+    <span class="rule">{{ p.kicker }} · revision {{ revision }}</span>
+    <h1>把环境键名放到一张桌上。</h1>
+    <p class="deck">粘贴键名规则和每个环境的键名。系统只比较键，不读取值；缺必填、废弃、重复和未登记会逐项落到处理清单。</p>
     <div class="steps">{% for step in p.steps %}<span><b>0{{ loop.index }}</b>{{ step }}</span>{% endfor %}</div>
   </section>
 
-  {% if records %}
-<section class="current-strip"><div><span class="eyebrow">最近处理</span><b>{{ records[0].summary }}</b></div><span class="muted">{{ records[0].created_at[:10] }}</span></section>
-{% endif %}
-
   <div class="workspace">
     <section class="pad">
-      {% if error %}<div class="alert">{{ error }}</div>{% endif %}
-      {% if draft %}<div class="draftbar">已带入 AI 助手草稿；确认字段后再执行。<a href="/app">清掉</a></div>{% endif %}
-      <form method="post" action="/app/run" enctype="multipart/form-data">
-        {% for f in p.fields %}
-          {% if f.type == "file" %}
-            <label class="field"><span>{{ f.label }}</span><input type="file" name="{{ f.name }}" {% if f.multiple %}multiple{% endif %} accept="{{ f.accept|default('') }}"></label>
-          {% else %}
-            <label class="field"><span>{{ f.label }}</span><textarea name="{{ f.name }}" rows="{{ f.rows|default(4) }}" placeholder="{{ f.placeholder|default('') }}">{{ values.get(f.name,'') }}</textarea></label>
-          {% endif %}
-        {% endfor %}
-        <div class="actionline"><button class="btn" type="submit">{{ p.action }}</button><button class="btn ghost" type="button" id="fill-sample">填入样例</button>
-        <a class="btn ghost" href="/app/assistant">让 AI 帮我填</a></div>
-        <p class="fine">结果由本地规则复算；样例和真实资料都保留在记录里，可区分。</p>
+      {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+      {% if draft %}<div class="draftbar">已带入 AI 助手草稿；确认字段后再生成。<a href="/app">清掉</a></div>{% endif %}
+      {% if saved %}<div class="draftbar">草稿已保存，revision {{ revision }}。环境值没有写入数据库。</div>{% endif %}
+      <form method="post" action="/app/run" id="matrix-form">
+        <input type="hidden" name="base_revision" value="{{ revision }}">
+        <div class="split-inputs">
+          <label class="field">
+            <span>01 · 键名规则（CSV：key, required, aliases, owner）</span>
+            <textarea name="schema" rows="12" spellcheck="false" placeholder="key,required,aliases,owner">{{ values.get('schema','') }}</textarea>
+            <small class="hint">required 填 yes/no；aliases 用逗号分隔；只写键名。</small>
+          </label>
+          <label class="field">
+            <span>02 · 环境键名（[环境] + KEY=值 或 KEY）</span>
+            <textarea name="envs" rows="12" spellcheck="false" placeholder="[dev]&#10;DATABASE_URL=...">{{ values.get('envs','') }}</textarea>
+            <small class="hint">值只用于判断键是否存在，不保存；也可以写成 KEY 一行。</small>
+          </label>
+        </div>
+        <label class="field compact">
+          <span>03 · 已废弃键（逗号分隔）</span>
+          <input name="deprecated" value="{{ values.get('deprecated','') }}" placeholder="OLD_KEY, LEGACY_TOKEN">
+        </label>
+        <div class="actionline">
+          <button class="btn" type="submit">生成矩阵</button>
+          <button class="btn ghost" type="submit" formaction="/app/draft">保存草稿</button>
+          <button class="btn ghost" type="button" id="fill-sample">填入样例</button>
+          <a class="btn ghost" href="/app/assistant">让 AI 帮我填</a>
+        </div>
+        <p class="fine">生成会立即保存一条可回访记录；草稿只保存键名和规则，不保存任何环境值。</p>
       </form>
     </section>
 
     <aside class="side">
+      <span class="eyebrow">当前工作区</span>
+      <div class="side-stat"><b>revision {{ revision }}</b><span>{% if has_draft %}已有保存草稿{% else %}尚未保存草稿{% endif %}</span></div>
       <span class="eyebrow">最近处理</span>
-{% if records %}
+      {% if records %}
         {% for r in records %}
           <a class="recent" href="/app/records/{{ r.id }}"><b>{{ r.summary[:52] }}</b><span>{{ r.created_at[:16].replace('T',' ') }}</span></a>
         {% endfor %}
       {% else %}<p class="empty">还没有记录。先用样例跑一单。</p>{% endif %}
       <a class="side-link" href="/app/records">全部记录 →</a>
+      <a class="side-link" href="/help">输入格式与恢复 →</a>
     </aside>
   </div>
 </main>

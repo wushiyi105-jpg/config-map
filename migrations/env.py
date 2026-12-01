@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -10,7 +11,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-DB = Path(__file__).resolve().parents[1] / "data" / "config-map.db"
+DB = Path(os.getenv("CONFIG_MAP_DB", str(Path(__file__).resolve().parents[1] / "data" / "config-map.db")))
 config.set_main_option("sqlalchemy.url", f"sqlite:///{DB}")
 target_metadata = Base.metadata
 

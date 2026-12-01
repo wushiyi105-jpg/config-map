@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "alias": 2,
+    "deprecated": 1,
+    "duplicate": 1,
+    "environments": 3,
+    "issues": 7,
+    "keys": 6,
+    "missing_environments": 2,
+    "missing_required": 2,
+    "required": 3,
+    "unknown": 1
+  },
+  "environments": [
+    "dev",
+    "staging",
+    "prod"
+  ],
+  "keys": [
+    "DATABASE_URL",
+    "SECRET_KEY",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "REGION",
+    "FEATURE_X"
+  ],
+  "status": "blocked",
+  "summary": "2 个环境缺必填，7 项待处理。",
+  "title": "环境配置矩阵",
+  "value_policy": "key-only; env values are ignored and never stored",
+  "version": "0.1.2"
+}

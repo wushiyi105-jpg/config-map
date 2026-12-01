@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}草稿已被更新 · {{ p.name }}{% endblock %}
+{% block body %}
+<main class="shell narrow">
+  <section class="hero small">
+    <span class="rule">409 · revision 冲突</span>
+    <h1>这份草稿已经被另一次保存更新。</h1>
+    <p class="deck">当前 revision 是 <b>{{ current }}</b>。你刚才的页面基于旧 revision，服务端没有覆盖任何已保存内容。请回到工作台重新载入最新草稿，再决定是否保存。</p>
+  </section>
+  <div class="pad">
+    <p class="fine">冲突时不会写库；输入仍保留在浏览器里，可先复制再刷新。</p>
+    <div class="actionline"><a class="btn" href="/app">回到最新工作台</a><a class="btn ghost" href="/app/records">查看历史记录</a></div>
+  </div>
+</main>
+{% endblock %}
