@@ -121,7 +121,7 @@ MIT。
 ![记录 390](assets/shots/config-map-v0.1.3-records-390.png)
 
 - v0.1.3：设置桌面 1280、平板 768、手机 390 均真实 POST 303 + `?saved=1`，去查询串刷新后提示消失、称呼/团队保留；390 完成样例填入 → 生成矩阵 → 打开记录 → 真实点击 `config-pack.zip` 下载 2,317 bytes（SHA-256 `62e76cf5…`）→ 记录列表回访同一 `record_id`。
-- v0.1.3 的 11 张截图在 `assets/shots/config-map-v0.1.3-*.png`，逐项说明与证据 JSON 见 `docs/UI-EVIDENCE.md`；v0.1.2 的 13 张历史截图保留。
+- v0.1.3 的 11 张截图在 `assets/shots/config-map-v0.1.3-*.png`，逐项说明与证据 JSON 见 `docs/UI-EVIDENCE.md`；本版命令与 CI 记录见 `docs/V0.1.3-VERIFICATION.md`；v0.1.2 的 13 张历史截图保留。
 - 390 / 768 / 1280 页面级 `scrollWidth == clientWidth`；宽表在 `.mini-table` 内横滑。
 - v0.1.2 的历史截图仍是旧页脚；不要把它们当作 v0.1.3 的同提交证据。
 
