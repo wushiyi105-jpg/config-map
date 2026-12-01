@@ -1,6 +1,6 @@
 # Config Map v0.1.2 发布说明
 
-状态：**本地自检通过；master CI `46570146368` 绿（17/17）；准备打 tag。**
+状态：**已发布（2026-12-01）**。Release：https://github.com/wushiyi105-jpg/config-map/releases/tag/v0.1.2
 
 ## 这版是什么
 
@@ -18,15 +18,20 @@ Config Map 是本机运行的环境键名矩阵：粘贴 `key,required,aliases,o
 - 领域层重做为真正的环境键名矩阵，只保留键名；环境值解析后丢弃。
 - 新增草稿 `Workspace`、revision 冲突 409、`/health`、404 页面、六类下载和确定性 ZIP。
 - 修复设置页 / AI 助手页沿用旧模板类名导致的版面问题。
-- 测试 17 个全绿，ruff 全绿；master CI `46570146368` / job `142378992984`，JUnit 17/17，artifact `15450276141`。
+- 测试 17 个全绿，ruff 全绿。
 - 本地 13 张 Playwright 截图；390 / 360 页面级 `scrollWidth` 等于视口宽。
+
+## 发布信息
+
+- annotated tag object：`eb6d163cab6c104c5de0c4352efdecca6cb02e58`
+- target：`fcce2051f0be38b48bc74340ca7f81a7a8402b66`
+- tag test CI：run `46570433772` / job `142379939082`，success，JUnit 17/17，artifact `15449662341`
+- GHCR release：run `46570434147` / job `142379940932`，success
+- 镜像：`ghcr.io/wushiyi105-jpg/config-map:v0.1.2`，digest `sha256:424686be354b5f06ac893f1663f8d78929e785594ab5c9d8c3b351d13f4ee0b2`
+- 本机 Windows 无 Docker，未在本机拉取镜像；容器由 tag CI 构建。
 
 ## 仍未验证
 
 - 真实用户试用 0；真实模型 Key 未接入验证。
 - 弱网、真实手机键盘、Safari / Firefox、旧安卓未真机实测。
-- 本机 Windows 未构建 Docker；GHCR 只在 tag CI 构建后验证。
-
-## 发布后回填
-
-- tag、target、tag CI / release workflow、GHCR digest、Release 资产和 SHA-256 在发布完成后补到本文件。
+- 容器只在 CI 构建，未在本机二次启动验证。
