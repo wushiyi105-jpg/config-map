@@ -4,7 +4,7 @@
 
 Config Map 只解决一个明确时刻：新环境起不来，是缺了哪个键。输入是用户手里的键名规则和环境键名，输出是一份能带走、能复核的处理清单。
 
-当前版本：`0.1.2`。
+当前版本：`0.1.3`。
 
 ## 真实样例
 
@@ -86,9 +86,12 @@ FastAPI + Jinja + SQLite + SQLAlchemy + Alembic + Pydantic + Typer，Python ≥3
 
 ```powershell
 uv run ruff check .
-uv run pytest
+uv run mypy config_map
+uv run pytest -q --cov=config_map --cov-report=term-missing --cov-report=xml:assets/evidence/config-map-v0.1.3-coverage.xml --cov-fail-under=70
 uv run alembic upgrade head
 ```
+
+本版 18 条测试、coverage `73.60%`、mypy 19 个源文件 0 问题；CI 将 mypy、coverage 与 JUnit 一起跑。
 
 ## 已知边界
 
@@ -103,26 +106,24 @@ MIT。
 
 ## 界面证据
 
-以下为本机实跑、Playwright + Chromium 无头截图的真实页面，不是效果图：
+以下为本机实跑、Playwright + Edge 158 headless 截图的真实页面，不是效果图：
 
-![工作台 1280](assets/shots/config-map-workbench-1280.png)
+![工作台 390](assets/shots/config-map-v0.1.3-workbench-390.png)
 
-![结果 390](assets/shots/config-map-result-390.png)
+![结果 390](assets/shots/config-map-v0.1.3-result-390.png)
 
-![工作台 360](assets/shots/config-map-workbench-360.png)
+![结果 1280](assets/shots/config-map-v0.1.3-result-1280.png)
 
-![409](assets/shots/config-map-409.png)
+![设置 768 保存后](assets/shots/config-map-v0.1.3-settings-768-saved.png)
 
-![404](assets/shots/config-map-404.png)
+![设置 390 保存后](assets/shots/config-map-v0.1.3-settings-390-saved.png)
 
-![设置](assets/shots/config-map-settings-1440.png)
+![记录 390](assets/shots/config-map-v0.1.3-records-390.png)
 
-![AI 助手](assets/shots/config-map-assistant-1440.png)
-
-- 桌面 1440 / 1280、手机 390 / 360 均跑主流程；工作台 1280 是 1280×1402 全页截图。
-- 结果页、409、404、设置、模型设置和 AI 助手均有实际截图。
-- 390 / 360 视口下页面级 `scrollWidth` 等于视口宽；宽表在 `.mini-table` 内横滑。
-- 全部 13 张截图见 `assets/shots/` 与 `docs/UI-EVIDENCE.md`。
+- v0.1.3：设置桌面 1280、平板 768、手机 390 均真实 POST 303 + `?saved=1`，去查询串刷新后提示消失、称呼/团队保留；390 完成样例填入 → 生成矩阵 → 打开记录 → 真实点击 `config-pack.zip` 下载 2,317 bytes（SHA-256 `62e76cf5…`）→ 记录列表回访同一 `record_id`。
+- v0.1.3 的 11 张截图在 `assets/shots/config-map-v0.1.3-*.png`，逐项说明与证据 JSON 见 `docs/UI-EVIDENCE.md`；v0.1.2 的 13 张历史截图保留。
+- 390 / 768 / 1280 页面级 `scrollWidth == clientWidth`；宽表在 `.mini-table` 内横滑。
+- v0.1.2 的历史截图仍是旧页脚；不要把它们当作 v0.1.3 的同提交证据。
 
 ## 作者
 

@@ -17,7 +17,7 @@ def test_landing_workbench_and_health():
     assert client.get("/app").status_code == 200
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json()["version"] == "0.1.2"
+    assert health.json()["version"] == "0.1.3"
 
 
 def test_run_detail_and_six_downloads():
@@ -65,6 +65,19 @@ def test_stale_draft_returns_409_and_does_not_overwrite():
     assert stale.status_code == 409
     assert "已经" in stale.text
     assert "没有覆盖" in stale.text
+
+
+def test_settings_save_shows_saved_only_after_post():
+    client = TestClient(app)
+    response = client.post("/app/settings", data={"display_name": "罗师傅", "unit": "间"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/app/settings?saved=1"
+    saved = client.get("/app/settings?saved=1")
+    assert "设置已保存" in saved.text
+    assert "罗师傅" in saved.text and "间" in saved.text
+    refreshed = client.get("/app/settings")
+    assert "设置已保存" not in refreshed.text
+    assert "罗师傅" in refreshed.text
 
 
 def test_missing_record_returns_404_page():

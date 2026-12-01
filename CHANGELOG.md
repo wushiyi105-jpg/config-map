@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.1.3 · 2026-12-01
+
+- 设置保存改为 303 到 `/app/settings?saved=1`，页面显示「设置已保存」；去查询串刷新后提示消失，称呼和团队保留。
+- `CONFIG_MAP_SETTINGS` 现在真正覆盖设置文件路径；测试与隔离采集不再写默认 `data/settings.json`。
+- 开发依赖补 `pytest-cov`、`mypy`；CI 新增 mypy 与 coverage 门槛 70%，JUnit 与 coverage XML 一起上传。
+- 本机 18 条测试、coverage `73.60%`、mypy 19 个源文件 0 问题；tag CI 以同提交结果为准。
+- UI 证据补 1280 / 768 / 390 设置保存与刷新、390 样例 → 矩阵 → 详情 → 真实 `config-pack.zip` 下载 2,317 bytes → 记录列表回访；23 项检查全 true。
+- 边界：真实模型 Key、真实用户试用、真实手机键盘、弱网、Safari/Firefox 仍未覆盖；UI 为 Edge headless 本机实跑，不是 CI 截图。
+
 ## 0.1.2 · 2026-12-01
 
 - 领域层从「字段对照」重做为真正的环境键名矩阵：解析 `key,required,aliases,owner`、`[env]` 块、`KEY=value` / `KEY`、废弃键；只保留键名，环境值解析后立即丢弃。

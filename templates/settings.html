@@ -10,6 +10,7 @@
 
   <section class="pad">
     <h3>工作资料</h3>
+    {% if saved %}<div class="draftbar">设置已保存。</div>{% endif %}
     <form method="post" action="/app/settings">
       <label class="field"><span>显示名</span><input name="display_name" value="{{ settings.display_name }}"></label>
       <label class="field"><span>默认负责团队</span><input name="unit" value="{{ settings.unit }}"></label>

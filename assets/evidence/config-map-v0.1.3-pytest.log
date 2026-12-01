@@ -1,0 +1,40 @@
+..................                                                       [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  D:\agent-portfolio\_new24\config-map\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+.venv\Lib\site-packages\alembic\config.py:604
+  D:\agent-portfolio\_new24\config-map\.venv\Lib\site-packages\alembic\config.py:604: DeprecationWarning: No path_separator found in configuration; falling back to legacy splitting on spaces, commas, and colons for prepend_sys_path.  Consider adding path_separator=os to Alembic config.
+    util.warn_deprecated(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: D:\agent-portfolio\_new24\config-map\assets\evidence\config-map-v0.1.3-pytest.xml -
+=============================== tests coverage ================================
+_______________ coverage: platform win32, python 3.14.9-final-0 _______________
+
+Name                                 Stmts   Miss  Cover   Missing
+------------------------------------------------------------------
+config_map\__init__.py                   1      0   100%
+config_map\__main__.py                  56     56     0%   2-86
+config_map\adapters\__init__.py          0      0   100%
+config_map\adapters\db.py               82      7    91%   60-61, 97, 108-111
+config_map\adapters\model_api.py        58     42    28%   19-22, 25-28, 31-52, 55-73, 76
+config_map\app\__init__.py               0      0   100%
+config_map\app\assistant.py             42     14    67%   18-22, 27, 37-38, 49-51, 53-55
+config_map\app\service.py               13      0   100%
+config_map\domain\__init__.py            0      0   100%
+config_map\domain\_base.py              26     15    42%   14-23, 37-41
+config_map\domain\engine.py            234     24    90%   25, 34, 38, 45, 63, 65, 70, 74, 79, 86, 96, 101-109, 111, 117, 244, 246
+config_map\domain\reconcile.py          10      4    60%   11-14
+config_map\iface\__init__.py             0      0   100%
+config_map\iface\config.py               2      0   100%
+config_map\iface\settings_store.py     133     35    74%   18, 36, 38, 45-46, 49-50, 59-60, 67-68, 70, 80-81, 88-94, 126-133, 161-166
+config_map\iface\web.py                219     35    84%   47, 93, 96, 113-114, 123-124, 159, 178-182, 190, 199, 209, 216, 234, 259, 288-301, 306-307, 312, 322-325
+config_map\ports\__init__.py             0      0   100%
+config_map\ports\model_client.py        11      0   100%
+config_map\ports\store.py                3      3     0%   2-7
+------------------------------------------------------------------
+TOTAL                                  890    235    74%
+Coverage XML written to file assets/evidence/config-map-v0.1.3-coverage.xml
+Required test coverage of 70% reached. Total coverage: 73.60%

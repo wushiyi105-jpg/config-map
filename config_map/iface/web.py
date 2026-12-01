@@ -1,6 +1,7 @@
 """FastAPI + Jinja 页面装配。"""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -22,7 +23,7 @@ from config_map.iface.settings_store import SettingsError, SettingsStore
 from config_map.ports.model_client import ModelClient, ModelError
 
 ROOT = Path(__file__).resolve().parents[2]
-SETTINGS_PATH = ROOT / "data" / "settings.json"
+SETTINGS_PATH = Path(os.getenv("CONFIG_MAP_SETTINGS") or ROOT / "data" / "settings.json")
 SLUG = PRODUCT.get("slug") or PRODUCT.get("repo") or "config-map"
 settings_store = SettingsStore(SETTINGS_PATH)
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
@@ -259,15 +260,15 @@ def me(request: Request):
 
 
 @app.get("/app/settings")
-def settings_page(request: Request):
+def settings_page(request: Request, saved: int = 0):
     return TEMPLATES.TemplateResponse(request, "settings.html", {"p": PRODUCT, "settings": load_settings(),
-                                                                 "ai": settings_store.ai_view()})
+                                                                 "ai": settings_store.ai_view(), "saved": bool(saved)})
 
 
 @app.post("/app/settings")
 def save_profile(display_name: str = Form("本机用户"), unit: str = Form("件")):
     save_settings(display_name, unit)
-    return RedirectResponse("/app/settings", status_code=303)
+    return RedirectResponse("/app/settings?saved=1", status_code=303)
 
 
 @app.get("/app/settings/ai")

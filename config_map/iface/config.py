@@ -1,6 +1,8 @@
 """产品配置：文案、字段、样例和主题只在这里改。"""
 
-PRODUCT = {
+from typing import Any
+
+PRODUCT: dict[str, Any] = {
   "name": "Config Map",
   "scope": "local",
   "slug": "config-map",
