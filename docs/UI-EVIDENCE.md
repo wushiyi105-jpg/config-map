@@ -30,7 +30,8 @@
 - 手机真实点击 `config-pack.zip` 下载成功：2,317 bytes，SHA-256 `62e76cf5b813bd0eb3181efd69667777727387ec8101b9094e4c510840f69585`，与 `examples/env-sample/config-pack.zip` 一致。
 - 手机记录列表可见同一摘要，点击后回到同一 `record_id`；桌面 1280 也重开同一条记录。
 - 390 / 768 / 1280 页面级 `scrollWidth == clientWidth`；宽表只在 `.mini-table` 内横滑，不造成页面级横向溢出。
-- 23 项检查全部为 `true`，原始记录见 `assets/evidence/config-map-v0.1.3-ui-evidence.json`。
+- 23 项检查全部为 `true`，原始记录见 `assets/evidence/config-map-v0.1.3-ui-evidence.json`（4,299 bytes，SHA-256 `989a4136…`）。
+- 代码提交：`dcd2648e955e13dc4ad2ae75da751a14b5e21672`。
 
 ## 当前证据边界
 
