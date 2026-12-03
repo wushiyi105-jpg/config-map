@@ -86,8 +86,9 @@ def test_failure_midway_resumes_without_replaying_context(monkeypatch):
 
     monkeypatch.setattr(review_task, "execute_tool", spy)
     model = FlakyModel(fail_times=1)
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "resume-key", review_task.now())
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "resume-key", review_task.now()
+    )
     store.create_task(state)
 
     state = review_task.run_to_pause(state, record, model, CONFIG, _save)
@@ -108,8 +109,9 @@ def test_failure_midway_resumes_without_replaying_context(monkeypatch):
 
 def test_cancel_blocks_further_model_calls():
     record = _source("CM-CANCEL")
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "cancel-key", review_task.now())
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "cancel-key", review_task.now()
+    )
     store.create_task(state)
     state = review_task.advance(state, record, CountingModel(), CONFIG)
     _save(state)
@@ -124,10 +126,12 @@ def test_cancel_blocks_further_model_calls():
 
 def test_idempotency_key_reuses_same_task():
     record = _source("CM-IDEMP")
-    first = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "same-key", review_task.now())
-    second = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                  "same-key", review_task.now())
+    first = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "same-key", review_task.now()
+    )
+    second = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "same-key", review_task.now()
+    )
     created, is_new = store.create_task(first)
     assert is_new is True
     again, is_new2 = store.create_task(second)
@@ -137,8 +141,9 @@ def test_idempotency_key_reuses_same_task():
 
 def test_concurrent_advance_loses_one_writer():
     record = _source("CM-CONC")
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "conc-key", review_task.now())
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "conc-key", review_task.now()
+    )
     store.create_task(state)
     state = review_task.advance(state, record, CountingModel(), CONFIG)
     _save(state)
@@ -182,8 +187,9 @@ def test_concurrent_memo_save_keeps_single_update():
 def test_budget_stops_before_extra_calls():
     record = _source("CM-BUDGET")
     model = CountingModel()
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "budget-key", review_task.now())
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "budget-key", review_task.now()
+    )
     store.create_task(state)
     state["model_calls"] = review_task.MAX_MODEL_CALLS
     state = review_task.advance(state, record, model, CONFIG)
@@ -199,14 +205,22 @@ def test_task_page_shows_destination_and_checkpoint(monkeypatch):
 
     settings = SimpleNamespace(
         ai_config=lambda: CONFIG,
-        ai_view=lambda: {"configured": True, "base_url": CONFIG["base_url"], "model": CONFIG["model"],
-                         "has_key": True, "key_mask": "••••", "verified": True, "last_test_at": "",
-                         "last_test_error": ""},
+        ai_view=lambda: {
+            "configured": True,
+            "base_url": CONFIG["base_url"],
+            "model": CONFIG["model"],
+            "has_key": True,
+            "key_mask": "••••",
+            "verified": True,
+            "last_test_at": "",
+            "last_test_error": "",
+        },
     )
     monkeypatch.setattr(web, "settings_store", settings)
     record = _source("CM-PAGE")
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 "page-key", review_task.now())
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "page-key", review_task.now()
+    )
     store.create_task(state)
     state = review_task.advance(state, record, FakeReviewModel(), CONFIG)
     _save(state)
@@ -224,17 +238,29 @@ def test_stale_record_version_stops_web_task(monkeypatch):
 
     settings = SimpleNamespace(
         ai_config=lambda: CONFIG,
-        ai_view=lambda: {"configured": True, "base_url": CONFIG["base_url"], "model": CONFIG["model"],
-                         "has_key": True, "key_mask": "••••", "verified": True, "last_test_at": "",
-                         "last_test_error": ""},
+        ai_view=lambda: {
+            "configured": True,
+            "base_url": CONFIG["base_url"],
+            "model": CONFIG["model"],
+            "has_key": True,
+            "key_mask": "••••",
+            "verified": True,
+            "last_test_at": "",
+            "last_test_error": "",
+        },
     )
     monkeypatch.setattr(web, "settings_store", settings)
     monkeypatch.setattr(web, "build_model_client", lambda config: FakeReviewModel())
     client = TestClient(web.app)
     record = _source("CM-STALE")
-    state = review_task.new_task(record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"},
-                                 f"stale:{record['id']}:{record.get('updated_at', '')}",
-                                 str(record.get("updated_at") or ""))
+    state = review_task.new_task(
+        record,
+        CONFIG,
+        "fake-model",
+        {"fields": "x", "excluded": "y"},
+        f"stale:{record['id']}:{record.get('updated_at', '')}",
+        str(record.get("updated_at") or ""),
+    )
     store.create_task(state)
     time.sleep(0.01)
     _bump_record(record["id"])
@@ -243,3 +269,22 @@ def test_stale_record_version_stops_web_task(monkeypatch):
     saved = store.get_task(state["task_id"])
     assert saved is not None
     assert saved["status"] == "stale"
+
+
+def test_completed_task_without_reference_finalizes_without_model(monkeypatch):
+    from config_map.iface import web
+
+    writes: list[tuple[str, int]] = []
+    state = {
+        "task_id": "T-CRASH",
+        "status": "done",
+        "version": 3,
+        "review_id": "",
+        "result": {"review_id": "review-T-CRASH"},
+    }
+    monkeypatch.setattr(web.store, "get_review", lambda review_id: {"id": review_id})
+    monkeypatch.setattr(web, "_persist", lambda st, expected: writes.append((st["task_id"], expected)))
+    fixed = web._finalize_existing_review(state)
+    assert fixed["review_id"] == "review-T-CRASH"
+    assert writes == [("T-CRASH", 3)]
+    assert state["review_id"] == ""
