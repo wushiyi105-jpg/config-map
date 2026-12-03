@@ -1,0 +1,175 @@
+"""AI 配置矩阵复核：上下文隔离、风险下限、工具轨迹与 Web 存取/冲突/导出。"""
+
+from __future__ import annotations
+
+import json
+
+from fastapi.testclient import TestClient
+
+from config_map.adapters.db import store
+from config_map.app import ai_review
+from config_map.iface import web
+from config_map.iface.config import PRODUCT
+from config_map.iface.settings_store import SettingsStore
+
+
+class FakeReviewModel:
+    def __init__(self, severity: str = "low", drop_source: str = "key:ghost.message") -> None:
+        self.severity = severity
+        self.drop_source = drop_source
+
+    def plan_trace(self, context, history):
+        return {"action": "finish", "args": {}, "reason": "摘要已足够"}
+
+    def judge_trace(self, context, history):
+        return {
+            "severity": self.severity,
+            "categories": ["键名环境差异"],
+            "rationale": "存在缺必填与重复定义，需要先清理。",
+            "citations": [
+                {"source": "summary", "label": "矩阵摘要", "value": context["record"]["summary"]},
+                {"source": "metric:缺必填", "label": "缺必填", "value": str(context["counts"]["missing_required"])},
+                {"source": self.drop_source, "label": "定位不到", "value": "不应保留"},
+            ],
+            "uncertainties": ["问题清单是否齐全需人工核对"],
+        }
+
+    def explain_trace(self, context, history, judgment):
+        return {
+            "summary": "当前矩阵键名与环境差异情况如下。",
+            "points": ["领域层计数已在首条给出。"],
+            "citations": [{"source": "tool:1", "label": "工具 1", "value": "上下文摘要"}],
+            "uncertainty": "",
+        }
+
+    def generate_memo(self, context, history, judgment, explanation):
+        return {
+            "title": "配置复核备忘录",
+            "body": "放行前先补齐缺必填环境的键，并去除重复定义。",
+            "citations": [{"source": "summary", "label": "矩阵摘要", "value": context["record"]["summary"]}],
+        }
+
+    def test_connection(self) -> None:
+        return None
+
+
+def _record() -> dict:
+    manifest = json.dumps(
+        {
+            "counts": {
+                "environments": 3,
+                "keys": 6,
+                "required": 4,
+                "missing_required": 1,
+                "missing_environments": 1,
+                "deprecated": 1,
+                "duplicate": 1,
+                "unknown": 1,
+                "alias": 1,
+                "issues": 4,
+            },
+            "environments": ["dev", "staging", "prod"],
+            "keys": ["DATABASE_URL", "SECRET_KEY", "SMTP_HOST", "SMTP_PORT", "REGION", "FEATURE_X"],
+        }
+    )
+    return {
+        "id": "CM-TEST",
+        "kind": "config-map",
+        "result": {
+            "status": "blocked",
+            "title": "生产环境矩阵",
+            "summary": "1 个环境缺必填，4 项待处理。",
+            "metrics": [
+                {"label": "环境", "value": "3"},
+                {"label": "键", "value": "6"},
+                {"label": "缺必填", "value": "1"},
+                {"label": "问题", "value": "4"},
+            ],
+            "sections": [
+                {
+                    "heading": "待处理",
+                    "type": "table",
+                    "columns": ["级别", "环境", "键", "类型", "问题", "处理建议"],
+                    "rows": [["high", "prod", "REGION", "missing", "prod 缺必填键 REGION", "在 prod 补充 REGION"]],
+                }
+            ],
+            "artifacts": {"manifest.json": manifest},
+        },
+    }
+
+
+def test_build_context_separates_public_fields_and_counts():
+    context = ai_review.build_context(_record())
+    assert context["counts"]["environments"] == 3
+    assert context["counts"]["keys"] == 6
+    assert context["counts"]["missing_required"] == 1
+    assert context["counts"]["duplicate"] == 1
+    assert context["limits"]
+    assert "api_key" not in str(context).lower()
+
+
+def test_run_review_floor_severity_and_drops_unresolved_citation():
+    result = ai_review.run_review(_record(), FakeReviewModel(severity="low"), "fake-model")
+    # 存在缺必填与重复，领域下限至少 high，模型给 low 被抬升。
+    assert result["judgment"]["severity"] == "high"
+    assert result["severity_label"] == "高风险"
+    sources = [c["source"] for c in result["judgment"]["citations"]]
+    assert "key:ghost.message" not in sources
+    assert any("来源未定位" in item for item in result["judgment"]["uncertainties"])
+    assert result["tool_trace"][0]["tool"] == "matrix_context"
+    assert result["counts"]["missing_required"] == 1
+
+
+def test_web_review_save_conflict_recovery_and_md(tmp_path, monkeypatch):
+    store_settings = SettingsStore(tmp_path / "settings.json")
+    store_settings.save_ai("https://example.com/v1", "fake-model", "sk-test-1234")
+    monkeypatch.setattr(web, "settings_store", store_settings)
+    monkeypatch.setattr(web, "build_model_client", lambda config: FakeReviewModel())
+    client = TestClient(web.app)
+
+    created = client.post("/app/run", data=PRODUCT["sample"], follow_redirects=False)
+    assert created.status_code == 303
+    source_id = store.list("config-map", 40)[0]["id"]
+
+    consent = client.get(f"/app/records/{source_id}/review")
+    assert consent.status_code == 200
+    assert "复核前确认" in consent.text
+
+    started = client.post(
+        f"/app/records/{source_id}/review/run",
+        data={"confirm": "yes"},
+        follow_redirects=False,
+    )
+    assert started.status_code == 303
+    review_id = started.headers["location"].rsplit("/", 1)[-1]
+
+    page = client.get(f"/app/reviews/{review_id}")
+    assert page.status_code == 200
+    assert "判断" in page.text
+    assert "工具轨迹" in page.text
+
+    saved = client.post(
+        f"/app/reviews/{review_id}/review/save",
+        data={"memo_title": "配置复核备忘录", "memo_body": "人工复核：先补齐缺必填环境。", "expected_revision": "1"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+
+    conflict = client.post(
+        f"/app/reviews/{review_id}/review/save",
+        data={"memo_title": "配置复核备忘录", "memo_body": "旧页面这次编辑不能丢。", "expected_revision": "1"},
+    )
+    assert conflict.status_code == 409
+    assert "旧页面这次编辑不能丢" in conflict.text
+    assert "当前内容为准" in conflict.text
+
+    recovered = client.post(
+        f"/app/reviews/{review_id}/review/save",
+        data={"memo_title": "配置复核备忘录", "memo_body": "旧页面这次编辑不能丢。", "expected_revision": "2"},
+        follow_redirects=False,
+    )
+    assert recovered.status_code == 303
+
+    md = client.get(f"/app/reviews/{review_id}/review.md")
+    assert md.status_code == 200
+    assert "旧页面这次编辑不能丢" in md.text

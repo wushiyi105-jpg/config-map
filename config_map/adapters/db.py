@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import JSON, DateTime, Integer, String, create_engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -39,6 +40,14 @@ class Workspace(Base):
 class RevisionConflict(Exception):
     def __init__(self, current: int):
         super().__init__(f"revision {current}")
+        self.current = current
+
+
+class ReviewConflict(Exception):
+    """复核备忘录保存时乐观锁冲突；current 为库内当前 revision。"""
+
+    def __init__(self, current: int):
+        super().__init__("这份复核记录已被更新；请核对后再保存。")
         self.current = current
 
 
@@ -109,6 +118,58 @@ class SqlStore:
             row.revision += 1
             row.updated_at = datetime.now(timezone.utc)
             return row.revision
+
+    # AI 复核台：复核记录持久化（kind=config-review）。
+    def save_review(self, result: dict[str, Any]) -> str:
+        review_id = result.get("review_id") or f"RV-{uuid4().hex[:8].upper()}"
+        result["review_id"] = review_id
+        result["revision"] = 1
+        fields = {"source_record_id": result.get("source_record_id", "")}
+        with SessionLocal.begin() as db:
+            db.add(Record(id=review_id, kind="config-review", status="ok", fields=fields, result=result))
+        return review_id
+
+    def get_review(self, review_id: str) -> dict[str, Any] | None:
+        with SessionLocal() as db:
+            row = db.get(Record, review_id)
+            if row is None or row.kind != "config-review":
+                return None
+            result = dict(row.result or {})
+            result["revision"] = int(result.get("revision", 1))
+            return {
+                "id": row.id,
+                "fields": row.fields,
+                "result": result,
+                "revision": result["revision"],
+                "created_at": row.created_at.isoformat(),
+                "updated_at": row.updated_at.isoformat(),
+            }
+
+    def update_review(
+        self,
+        review_id: str,
+        expected_revision: int,
+        memo_title: str,
+        memo_body: str,
+        edited_at: str,
+    ) -> dict[str, Any]:
+        with SessionLocal.begin() as db:
+            row = db.get(Record, review_id)
+            if row is None or row.kind != "config-review":
+                raise KeyError(f"复核记录 {review_id} 不存在")
+            result = dict(row.result or {})
+            current = int(result.get("revision", 1))
+            if int(expected_revision) != current:
+                raise ReviewConflict(current)
+            memo = dict(result.get("memo") or {})
+            memo["title"] = memo_title[:160]
+            memo["body"] = memo_body
+            memo["edited_at"] = edited_at
+            result["memo"] = memo
+            result["revision"] = current + 1
+            row.result = result
+            row.updated_at = datetime.now(timezone.utc)
+            return {"id": row.id, "result": result, "revision": result["revision"]}
 
 
 store = SqlStore()

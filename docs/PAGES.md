@@ -38,7 +38,7 @@
 - `/app/draft`：保存草稿，带 `base_revision`；旧 revision 返回 409 页面。
 - `/app/records/{id}/download/{name}`：六类下载，`name` 限 `matrix.csv`、`issues.csv`、`actions.md`、`manifest.json`、`SHA256SUMS.txt`、`config-pack.zip`。
 - `/app/records/{id}.csv`、`.md`：兼容旧链接，内部映射到同一份产物。
-- `/health`：返回 `{"status":"ok","version":"0.1.2","records":N}`。
+- `/health`：返回 `{"status":"ok","version":"0.1.4","records":N}`。
 - `/app/nope`、`/app/records/nope`：404 模板，不抛堆栈。
 
 ## v0.1.3 设置补充
@@ -46,4 +46,12 @@
 - `POST /app/settings`：保存显示名和默认负责团队，303 到 `/app/settings?saved=1`。
 - `GET /app/settings?saved=1`：显示「设置已保存」；去掉查询串刷新后提示消失，值从 `data/settings.json` 读回。
 - `CONFIG_MAP_SETTINGS`：覆盖设置文件路径，便于测试和隔离采集。
-- `/health` 返回版本 `0.1.3`。
+- `/health` 返回版本 `0.1.4`。
+
+## v0.1.4 AI 复核台
+
+- `GET /app/records/{id}/review`：复核确认页，列出本次发送范围与四阶段说明。
+- `POST /app/records/{id}/review/run`：发起复核，生成复核记录并 303 到 `/app/reviews/{review_id}`。
+- `GET /app/reviews/{review_id}`：判断、解释、工具轨迹与可编辑备忘录。
+- `POST /app/reviews/{review_id}/review/save`：备忘录保存，`expected_revision` 乐观锁；冲突返回 409 并回填当前 revision 与本次输入。
+- `GET /app/reviews/{review_id}/review.md`：导出复核备忘录 Markdown。

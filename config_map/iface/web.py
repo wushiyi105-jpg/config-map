@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -13,8 +14,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config_map import __version__
-from config_map.adapters.db import RevisionConflict, init_db, store
+from config_map.adapters.db import ReviewConflict, RevisionConflict, init_db, store
 from config_map.adapters.model_api import OpenAICompatibleClient
+from config_map.app import ai_review
 from config_map.app.assistant import generate_draft
 from config_map.app.service import DomainError, execute, sanitize_fields
 from config_map.domain.engine import pack_artifacts
@@ -227,6 +229,93 @@ def record_detail(request: Request, record_id: str):
         return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
                                           status_code=404)
     return TEMPLATES.TemplateResponse(request, "record.html", {"rec": rec})
+
+
+def _review_entry_context(
+    request: Request,
+    source: dict[str, Any],
+    error: str = "",
+    saved: bool = False,
+) -> dict[str, Any]:
+    return {"p": PRODUCT, "ai": settings_store.ai_view(), "source": source, "review": None,
+            "error": error, "saved": saved}
+
+
+@app.get("/app/records/{record_id}/review", response_class=HTMLResponse)
+def review_entry(request: Request, record_id: str):
+    source = _record_or_404(record_id)
+    if source is None or source["kind"] != "config-map":
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    return TEMPLATES.TemplateResponse(request, "ai_review.html", _review_entry_context(request, source))
+
+
+@app.post("/app/records/{record_id}/review/run")
+def review_run(request: Request, record_id: str):
+    source = _record_or_404(record_id)
+    if source is None or source["kind"] != "config-map":
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    config = settings_store.ai_config()
+    if config is None:
+        return TEMPLATES.TemplateResponse(
+            request, "ai_review.html",
+            _review_entry_context(request, source, "尚未保存完整的 Base URL、模型名和 Key，先到模型设置配置。"),
+            status_code=400,
+        )
+    try:
+        result = ai_review.run_review(source, build_model_client(config), config["model"])
+    except ModelError as exc:
+        return TEMPLATES.TemplateResponse(
+            request, "ai_review.html", _review_entry_context(request, source, exc.message), status_code=502)
+    except ai_review.ReviewError as exc:
+        return TEMPLATES.TemplateResponse(
+            request, "ai_review.html", _review_entry_context(request, source, str(exc)), status_code=400)
+    review_id = store.save_review(result)
+    return RedirectResponse(f"/app/reviews/{review_id}", status_code=303)
+
+
+@app.get("/app/reviews/{review_id}", response_class=HTMLResponse)
+def review_page(request: Request, review_id: str, saved: int = 0, conflict: int = 0,
+                memo_title: str = "", memo_body: str = ""):
+    review = store.get_review(review_id)
+    if review is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    return TEMPLATES.TemplateResponse(request, "ai_review.html", {
+        "p": PRODUCT, "ai": settings_store.ai_view(), "source": None, "review": review,
+        "error": "", "saved": bool(saved), "conflict": bool(conflict),
+        "current_revision": review["revision"], "memo_title": memo_title, "memo_body": memo_body,
+    })
+
+
+@app.post("/app/reviews/{review_id}/review/save")
+def review_save(request: Request, review_id: str, memo_title: str = Form(""), memo_body: str = Form(""),
+                expected_revision: int = Form(0)):
+    review = store.get_review(review_id)
+    if review is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    edited_at = datetime.now(timezone.utc).isoformat()
+    try:
+        store.update_review(review_id, expected_revision, memo_title, memo_body, edited_at)
+    except ReviewConflict as exc:
+        return TEMPLATES.TemplateResponse(request, "ai_review.html", {
+            "p": PRODUCT, "ai": settings_store.ai_view(), "source": None, "review": store.get_review(review_id),
+            "error": "", "saved": False, "conflict": True, "current_revision": exc.current,
+            "memo_title": memo_title, "memo_body": memo_body,
+        }, status_code=409)
+    return RedirectResponse(f"/app/reviews/{review_id}?saved=1", status_code=303)
+
+
+@app.get("/app/reviews/{review_id}/review.md", response_class=PlainTextResponse)
+def review_export(review_id: str):
+    review = store.get_review(review_id)
+    if review is None:
+        return PlainTextResponse("复核记录不存在", status_code=404)
+    return PlainTextResponse(ai_review.review_markdown(review),
+                             media_type="text/markdown; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{review_id}.md"'})
 
 
 @app.get("/app/assistant")
