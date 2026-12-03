@@ -125,9 +125,16 @@ def _clean_record() -> dict:
     rec["id"] = "CM-CLEAN"
     manifest = json.loads(rec["result"]["artifacts"]["manifest.json"])
     manifest["counts"] = {
-        "environments": 3, "keys": 6, "required": 4, "missing_required": 0,
-        "missing_environments": 0, "deprecated": 0, "duplicate": 0, "unknown": 0,
-        "alias": 0, "issues": 0,
+        "environments": 3,
+        "keys": 6,
+        "required": 4,
+        "missing_required": 0,
+        "missing_environments": 0,
+        "deprecated": 0,
+        "duplicate": 0,
+        "unknown": 0,
+        "alias": 0,
+        "issues": 0,
     }
     rec["result"]["artifacts"]["manifest.json"] = json.dumps(manifest)
     rec["result"]["sections"] = []
@@ -235,3 +242,47 @@ def test_web_review_save_conflict_recovery_and_md(tmp_path, monkeypatch):
     md = client.get(f"/app/reviews/{review_id}/review.md")
     assert md.status_code == 200
     assert "旧页面这次编辑不能丢" in md.text
+
+
+class ControlledFeedbackPlanner(FeedbackPlanner):
+    """同一份矩阵里按工具计数或错误改选动作，不换记录。"""
+
+
+def test_same_planner_branches_on_controlled_tool_result(monkeypatch):
+    record = _record()
+    real = ai_review.execute_tool
+    mode = {"value": "dirty"}
+
+    def controlled(name, args, context):
+        if name == "matrix_context":
+            result = real(name, args, context)
+            if mode["value"] == "clean":
+                result["counts"] = {**result.get("counts", {}), "issues": 0}
+            return result
+        if name == "pending_issues":
+            if mode["value"] == "error":
+                raise ai_review.ReviewError("待处理问题暂时不可读")
+            if mode["value"] == "clean":
+                return {"issues": [], "count": 0, "summary": "全部环境键名齐套。"}
+        return real(name, args, context)
+
+    monkeypatch.setattr(ai_review, "execute_tool", controlled)
+    model = ControlledFeedbackPlanner()
+
+    dirty = ai_review.run_review(record, model, "fake-model")
+    assert dirty["tool_trace"][0]["result"]["counts"]["issues"] > 0
+    assert dirty["tool_trace"][1]["tool"] == "pending_issues"
+    assert dirty["tool_trace"][2]["tool"] == "reconcile_basis"
+
+    mode["value"] = "clean"
+    model.actions.clear()
+    clean = ai_review.run_review(record, model, "fake-model")
+    assert clean["tool_trace"][0]["result"]["counts"]["issues"] == 0
+    assert clean["tool_trace"][1]["tool"] == "finish"
+
+    mode["value"] = "error"
+    model.actions.clear()
+    failed = ai_review.run_review(record, model, "fake-model")
+    assert failed["tool_trace"][1]["tool"] == "pending_issues"
+    assert "不可读" in failed["tool_trace"][1]["error"]
+    assert failed["tool_trace"][2]["tool"] == "reconcile_basis"
