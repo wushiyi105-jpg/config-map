@@ -17,10 +17,7 @@ from config_map.ports.model_client import ModelClient, ModelError
 
 MAX_STEPS = 5
 MAX_TEXT = 6000
-LIMITS = (
-    "只核对本次矩阵内已登记的键名、环境差异和处理建议；"
-    "不读取或保存环境示例值，也不替未登记的键补造登记记录。"
-)
+LIMITS = "只核对本次矩阵内已登记的键名、环境差异和处理建议；不读取或保存环境示例值，也不替未登记的键补造登记记录。"
 ALLOWED_TOOLS = {
     "matrix_context": "读取矩阵状态、摘要、指标、计数、环境与键清单；无参数。",
     "pending_issues": "读取待处理问题清单及级别、环境、键、类型和建议；无参数。",

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -52,6 +52,14 @@ class ReviewConflict(Exception):
         self.current = current
 
 
+class TaskBudget(Exception):
+    """模型调用次数或绝对截止时间已用尽。"""
+
+
+class TaskCancelled(Exception):
+    """任务在数据库里已被取消或不再运行。"""
+
+
 class TaskConflict(Exception):
     """同一任务被并发推进；调用方应重新读取后再继续。"""
 
@@ -86,6 +94,8 @@ def init_db() -> None:
 class SqlStore:
     def save(self, kind: str, status: str, fields: dict[str, Any], result: dict[str, Any], record_id: str) -> str:
         with SessionLocal.begin() as db:
+            if db.get(Record, record_id) is not None:
+                return record_id
             db.add(Record(id=record_id, kind=kind, status=status, fields=fields, result=result))
         return record_id
 
@@ -136,6 +146,8 @@ class SqlStore:
         result["revision"] = 1
         fields = {"source_record_id": result.get("source_record_id", "")}
         with SessionLocal.begin() as db:
+            if db.get(Record, review_id) is not None:
+                return review_id
             db.add(Record(id=review_id, kind="config-review", status="ok", fields=fields, result=result))
         return review_id
 
@@ -229,6 +241,51 @@ class SqlStore:
             ))
             if changed.rowcount != 1:
                 raise TaskConflict(state["task_id"])
+
+    def claim_task(self, state: dict[str, Any]) -> dict[str, Any]:
+        """调用模型前在数据库里抢占一次执行权；失败时不发起模型调用。"""
+        with SessionLocal.begin() as db:
+            row = db.get(Record, state["task_id"])
+            if row is None or row.kind != "config-task":
+                raise TaskCancelled(state["task_id"])
+            latest = dict(row.result or {})
+            if latest.get("status") != "running":
+                raise TaskCancelled(state["task_id"])
+            if int(latest.get("version", 0)) != int(state.get("version", 0)):
+                raise TaskConflict(state["task_id"])
+            if int(latest.get("model_calls", 0)) >= 8:
+                latest["status"] = "paused"
+                latest["last_error"] = "模型调用已达上限 8 次；可恢复后继续"
+                latest["version"] = int(latest["version"]) + 1
+                latest["updated_at"] = datetime.now(timezone.utc).isoformat()
+                db.execute(update(Record).where(Record.id == state["task_id"]).values(
+                    result=latest, status="paused", updated_at=datetime.now(timezone.utc)))
+                raise TaskBudget(state["task_id"])
+            try:
+                deadline = datetime.fromisoformat(str(latest.get("deadline_at", "")))
+            except ValueError:
+                deadline = datetime.now(timezone.utc)
+            if deadline <= datetime.now(timezone.utc):
+                latest["status"] = "paused"
+                latest["last_error"] = "任务超过 15 分钟预算；可恢复后继续"
+                latest["version"] = int(latest["version"]) + 1
+                latest["updated_at"] = datetime.now(timezone.utc).isoformat()
+                db.execute(update(Record).where(Record.id == state["task_id"]).values(
+                    result=latest, status="paused", updated_at=datetime.now(timezone.utc)))
+                raise TaskBudget(state["task_id"])
+            latest["version"] = int(latest["version"]) + 1
+            latest["model_calls"] = int(latest.get("model_calls", 0)) + 1
+            latest["lease_until"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+            latest["updated_at"] = datetime.now(timezone.utc).isoformat()
+            changed = cast(CursorResult[Any], db.execute(
+                update(Record)
+                .where(Record.id == state["task_id"], Record.kind == "config-task",
+                       Record.result["version"].as_integer() == int(state.get("version", 0)))
+                .values(result=latest, status="running", updated_at=datetime.now(timezone.utc))
+            ))
+            if changed.rowcount != 1:
+                raise TaskConflict(state["task_id"])
+            return latest
 
     def cancel_task(self, state: dict[str, Any], expected_version: int) -> dict[str, Any]:
         state = dict(state)

@@ -3,6 +3,7 @@
 一次 HTTP 请求只推进一步；每步结束把状态写回库，进程退出或超时都不会丢掉
 已完成的工具调用。恢复时从检查点继续，不重跑已完成步骤。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -135,7 +136,8 @@ def advance(
 
 
 def _call(state: dict[str, Any], fn: Any, *args: Any) -> Any:
-    state["model_calls"] = int(state["model_calls"]) + 1
+    if not state.get("_preclaimed"):
+        state["model_calls"] = int(state["model_calls"]) + 1
     return fn(*args)
 
 

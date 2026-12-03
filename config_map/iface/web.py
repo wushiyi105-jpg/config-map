@@ -14,7 +14,15 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config_map import __version__
-from config_map.adapters.db import ReviewConflict, RevisionConflict, TaskConflict, init_db, store
+from config_map.adapters.db import (
+    ReviewConflict,
+    RevisionConflict,
+    TaskBudget,
+    TaskCancelled,
+    TaskConflict,
+    init_db,
+    store,
+)
 from config_map.adapters.model_api import OpenAICompatibleClient
 from config_map.app import ai_review, review_task
 from config_map.app.assistant import generate_draft
@@ -31,6 +39,9 @@ settings_store = SettingsStore(SETTINGS_PATH)
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
 TEMPLATES.env.globals["p"] = PRODUCT
 TEMPLATES.env.globals["version"] = __version__
+TEMPLATES.env.globals["config_fingerprint"] = (
+    lambda: review_task.config_fingerprint(settings_store.ai_config() or {})
+)
 
 app = FastAPI(title=PRODUCT["name"])
 app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
@@ -273,10 +284,23 @@ def _drive_task(state: dict[str, Any], source: dict[str, Any], config: dict[str,
             state["updated_at"] = review_task.now()
             _persist(state, expected)
             break
-        expected = int(state["version"])
-        state = review_task.advance(state, source, client, config)
+        try:
+            state = store.claim_task(state)
+        except TaskBudget:
+            state = store.get_task(state["task_id"]) or state
+            break
+        except TaskCancelled:
+            state = store.get_task(state["task_id"]) or state
+            break
+        state["_preclaimed"] = True
+        try:
+            expected = int(state["version"])
+            state = review_task.advance(state, source, client, config)
+        finally:
+            state.pop("_preclaimed", None)
         _persist(state, expected)
         if state["status"] == "done":
+            state["result"]["review_id"] = f"review-{state['task_id']}"
             review_id = store.save_review(state["result"])
             expected = int(state["version"])
             state["version"] = expected + 1
@@ -297,12 +321,24 @@ def review_entry(request: Request, record_id: str):
 
 
 @app.post("/app/records/{record_id}/review/run")
-def review_run(request: Request, record_id: str):
+def review_run(request: Request, record_id: str, confirm: str = Form(""), config_fingerprint: str = Form("")):
     source = _record_or_404(record_id)
     if source is None or source["kind"] != "config-map":
         return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
                                           status_code=404)
+    if confirm != "yes":
+        return TEMPLATES.TemplateResponse(
+            request, "ai_review.html",
+            _review_entry_context(request, source, "请先核对发送范围并勾选确认，再发送给模型。"),
+            status_code=400,
+        )
     config = settings_store.ai_config()
+    if config is None or config_fingerprint != review_task.config_fingerprint(config):
+        return TEMPLATES.TemplateResponse(
+            request, "ai_review.html",
+            _review_entry_context(request, source, "确认页已过期；请重新打开确认页后再发送。"),
+            status_code=409,
+        )
     if config is None:
         return TEMPLATES.TemplateResponse(
             request, "ai_review.html",

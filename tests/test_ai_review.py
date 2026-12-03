@@ -13,6 +13,11 @@ from config_map.iface.config import PRODUCT
 from config_map.iface.settings_store import SettingsStore
 
 
+def _fp() -> str:
+    from config_map.iface import web
+    return web.review_task.config_fingerprint(web.settings_store.ai_config() or {})
+
+
 class FakeReviewModel:
     def __init__(self, severity: str = "low", drop_source: str = "key:ghost.message") -> None:
         self.severity = severity
@@ -206,7 +211,7 @@ def test_web_review_save_conflict_recovery_and_md(tmp_path, monkeypatch):
 
     started = client.post(
         f"/app/records/{source_id}/review/run",
-        data={"confirm": "yes"},
+        data={"confirm": "yes", "config_fingerprint": _fp()},
         follow_redirects=False,
     )
     assert started.status_code == 303
