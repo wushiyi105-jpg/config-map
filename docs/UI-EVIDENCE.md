@@ -39,3 +39,8 @@
 - 未做真实用户试用、真实手机键盘、弱网、Safari/Firefox、旧安卓兼容测试。
 - AI 助手只验证未配置/超时保留原文的边界，没有用真实第三方 Key 做成功连接验收。
 - 本机 Windows 未构建 Docker；容器只在 tag CI 构建。
+
+## 真实路由截图（D5）
+
+- 截图不是离线模板渲染：同提交启动 uvicorn，SQLite 中创建真实暂停任务，Playwright 访问 `/app/review-tasks/{task_id}`。
+- 宽度：1280 / 768 / 390 / 360；证据 JSON 同时记录取消 POST、恢复 POST 与完成态页面检查。

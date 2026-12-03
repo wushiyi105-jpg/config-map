@@ -230,6 +230,20 @@ class SqlStore:
 
     def update_task(self, state: dict[str, Any], expected_version: int) -> None:
         with SessionLocal.begin() as db:
+            row = db.get(Record, state["task_id"])
+            latest = dict(row.result or {}) if row is not None else {}
+            lease_until = str(latest.get("lease_until") or "")
+            lease_owner = str(latest.get("lease_owner") or "")
+            if (
+                state.get("status") == "running"
+                and lease_until > datetime.now(timezone.utc).isoformat()
+                and lease_owner
+                and lease_owner != str(state.get("lease_owner") or "")
+            ):
+                raise TaskConflict(state["task_id"])
+            if state.get("status") != "running":
+                state.pop("lease_owner", None)
+                state.pop("lease_until", None)
             changed = cast(CursorResult[Any], db.execute(
                 update(Record)
                 .where(
@@ -273,8 +287,14 @@ class SqlStore:
                 db.execute(update(Record).where(Record.id == state["task_id"]).values(
                     result=latest, status="paused", updated_at=datetime.now(timezone.utc)))
                 raise TaskBudget(state["task_id"])
+            now_iso = datetime.now(timezone.utc).isoformat()
+            active = str(latest.get("lease_until") or "") > now_iso
+            current_owner = str(latest.get("lease_owner") or "")
+            if active and current_owner and current_owner != str(state.get("lease_owner") or ""):
+                raise TaskConflict(state["task_id"])
             latest["version"] = int(latest["version"]) + 1
             latest["model_calls"] = int(latest.get("model_calls", 0)) + 1
+            latest["lease_owner"] = current_owner if active else uuid4().hex
             latest["lease_until"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
             latest["updated_at"] = datetime.now(timezone.utc).isoformat()
             changed = cast(CursorResult[Any], db.execute(

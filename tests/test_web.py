@@ -17,7 +17,7 @@ def test_landing_workbench_and_health():
     assert client.get("/app").status_code == 200
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json()["version"] == "0.1.7"
+    assert health.json()["version"] == "0.1.8"
 
 
 def test_run_detail_and_six_downloads():

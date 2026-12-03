@@ -1,6 +1,6 @@
 [project]
 name = "config-map"
-version = "0.1.7"
+version = "0.1.8"
 description = "环境配置矩阵：只比较键名，定位缺项、废弃项、重复和未登记键。"
 readme = "README.md"
 requires-python = ">=3.10"
