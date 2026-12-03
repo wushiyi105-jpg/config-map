@@ -12,3 +12,15 @@ data/*.log
 dist/
 build/
 screenshots/
+
+# 本地验收产物，不入库
+.coverage
+coverage.xml
+junit.xml
+data/*.zip
+data/*.sha256
+data/ci-*/
+data/tag-*/
+data/release-*/
+data/ui-*.pid
+data/*settings*.json

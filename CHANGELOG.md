@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.1.5 · 2026-12-03
+
+- 按整批审核 R2 增加可恢复的 AI 复核任务：`records` 表 kind=`config-task` 落检查点，每次请求推进一步；支持暂停恢复、取消、幂等键、并发 `version` 条件写、8 次模型调用/15 分钟预算、源记录 `stale` 与目的地 `config_changed`。
+- 按 R3 把备忘录保存改为带 `revision` 条件的原子 `UPDATE` 并检查 rowcount，并发保存只允许一个写入者成功，另一个拿到 409。
+- 按 R7 把规划循环从 `range(2, MAX_STEPS + 2)` 收到 `range(2, MAX_STEPS + 1)`，工具轨迹最多 5 步，不再出现第 6 步。
+- 按 R8 在确认页和任务页显示本次请求目的地主机与模型名；目的地/模型/Key 指纹变化时任务停在 `config_changed`，需重新确认。
+- 按 R5 增加反馈分支测试：同一决策器在「有问题」与「无问题」两种 observation 下选择不同动作；另加 5 步上限测试。
+- 版本 `0.1.4 → 0.1.5`。
+
 ## 0.1.4 · 2026-12-03
 
 - 新增 AI 配置矩阵复核台：受限只读工具（`matrix_context`/`pending_issues`/`issue_context`/`reconcile_basis`）、判断风险下限、引用白名单、领域计数首条解释点、可编辑备忘录与乐观锁 409 回填、Markdown 导出。

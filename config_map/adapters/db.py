@@ -4,10 +4,11 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, Integer, String, create_engine, func, select
+from sqlalchemy import JSON, DateTime, Integer, String, create_engine, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,14 @@ class ReviewConflict(Exception):
         self.current = current
 
 
+class TaskConflict(Exception):
+    """同一任务被并发推进；调用方应重新读取后再继续。"""
+
+    def __init__(self, task_id: str):
+        super().__init__(f"任务 {task_id} 已被其他请求推进")
+        self.task_id = task_id
+
+
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(f"sqlite:///{DB_PATH}", future=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, class_=Session)
@@ -86,7 +95,8 @@ class SqlStore:
             if row is None:
                 return None
             return {"id": row.id, "kind": row.kind, "status": row.status, "fields": row.fields,
-                    "result": row.result, "created_at": row.created_at.isoformat()}
+                    "result": row.result, "created_at": row.created_at.isoformat(),
+                    "updated_at": row.updated_at.isoformat()}
 
     def list(self, kind: str, limit: int = 20) -> list[dict[str, Any]]:
         with SessionLocal() as db:
@@ -167,9 +177,81 @@ class SqlStore:
             memo["edited_at"] = edited_at
             result["memo"] = memo
             result["revision"] = current + 1
-            row.result = result
-            row.updated_at = datetime.now(timezone.utc)
-            return {"id": row.id, "result": result, "revision": result["revision"]}
+            changed = cast(CursorResult[Any], db.execute(
+                update(Record)
+                .where(
+                    Record.id == review_id,
+                    Record.kind == "config-review",
+                    Record.result["revision"].as_integer() == current,
+                )
+                .values(result=result, updated_at=datetime.now(timezone.utc))
+            ))
+            if changed.rowcount != 1:
+                fresh = db.get(Record, review_id)
+                latest = int(dict(fresh.result or {}).get("revision", 1)) if fresh is not None else current
+                raise ReviewConflict(latest)
+            return {"id": review_id, "result": result, "revision": current + 1}
+
+    # AI 复核任务：检查点持久化。任务复用 records 表，kind=config-task。
+    def create_task(self, state: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        with SessionLocal.begin() as db:
+            row = db.get(Record, state["task_id"])
+            if row is not None and row.kind == "config-task":
+                return dict(row.result or {}), False
+            db.add(
+                Record(
+                    id=state["task_id"],
+                    kind="config-task",
+                    status=state["status"],
+                    fields={"record_id": state["record_id"], "idempotency_key": state["idempotency_key"]},
+                    result=state,
+                )
+            )
+        return state, True
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        with SessionLocal() as db:
+            row = db.get(Record, task_id)
+            if row is None or row.kind != "config-task":
+                return None
+            return dict(row.result or {})
+
+    def update_task(self, state: dict[str, Any], expected_version: int) -> None:
+        with SessionLocal.begin() as db:
+            changed = cast(CursorResult[Any], db.execute(
+                update(Record)
+                .where(
+                    Record.id == state["task_id"],
+                    Record.kind == "config-task",
+                    Record.result["version"].as_integer() == expected_version,
+                )
+                .values(result=state, status=state["status"], updated_at=datetime.now(timezone.utc))
+            ))
+            if changed.rowcount != 1:
+                raise TaskConflict(state["task_id"])
+
+    def cancel_task(self, state: dict[str, Any], expected_version: int) -> dict[str, Any]:
+        state = dict(state)
+        state["status"] = "cancelled"
+        state["last_error"] = "已取消；不会再有模型调用"
+        state["version"] = expected_version + 1
+        state["updated_at"] = datetime.now(timezone.utc).isoformat()
+        self.update_task(state, expected_version)
+        return state
+
+    def latest_task(self, record_id: str) -> dict[str, Any] | None:
+        with SessionLocal() as db:
+            rows = db.scalars(
+                select(Record)
+                .where(Record.kind == "config-task")
+                .order_by(Record.created_at.desc())
+                .limit(50)
+            ).all()
+            for row in rows:
+                state = dict(row.result or {})
+                if state.get("record_id") == record_id:
+                    return state
+            return None
 
 
 store = SqlStore()

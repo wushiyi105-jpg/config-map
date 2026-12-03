@@ -120,6 +120,66 @@ def test_run_review_floor_severity_and_drops_unresolved_citation():
     assert result["counts"]["missing_required"] == 1
 
 
+def _clean_record() -> dict:
+    rec = _record()
+    rec["id"] = "CM-CLEAN"
+    manifest = json.loads(rec["result"]["artifacts"]["manifest.json"])
+    manifest["counts"] = {
+        "environments": 3, "keys": 6, "required": 4, "missing_required": 0,
+        "missing_environments": 0, "deprecated": 0, "duplicate": 0, "unknown": 0,
+        "alias": 0, "issues": 0,
+    }
+    rec["result"]["artifacts"]["manifest.json"] = json.dumps(manifest)
+    rec["result"]["sections"] = []
+    return rec
+
+
+class FeedbackPlanner(FakeReviewModel):
+    """同一份决策逻辑，只依据上一步 observation 选动作。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.actions: list[str] = []
+
+    def plan_trace(self, context, history):
+        last = history[-1]
+        issues = int((last.get("result") or {}).get("counts", {}).get("issues", -1))
+        if last["tool"] == "matrix_context":
+            action = "pending_issues" if issues > 0 else "finish"
+        elif last["tool"] == "pending_issues":
+            action = "reconcile_basis"
+        else:
+            action = "finish"
+        self.actions.append(action)
+        return {"action": action, "args": {}, "reason": "依据上一步结果"}
+
+
+def test_planner_changes_action_when_observation_changes():
+    dirty = FeedbackPlanner()
+    ai_review.run_review(_record(), dirty, "fake-model")
+    assert dirty.actions[:2] == ["pending_issues", "reconcile_basis"]
+
+    clean = FeedbackPlanner()
+    ai_review.run_review(_clean_record(), clean, "fake-model")
+    assert clean.actions == ["finish"]
+
+
+class KeyWalker(FakeReviewModel):
+    def plan_trace(self, context, history):
+        used = {h.get("args", {}).get("key") for h in history if h["tool"] == "issue_context"}
+        for key in context["keys"]:
+            if key not in used:
+                return {"action": "issue_context", "args": {"key": key}, "reason": "逐个键核对"}
+        return {"action": "reconcile_basis", "args": {}, "reason": "收尾"}
+
+
+def test_tool_trace_never_exceeds_max_steps():
+    result = ai_review.run_review(_record(), KeyWalker(), "fake-model")
+    assert len(result["tool_trace"]) <= ai_review.MAX_STEPS
+    assert [step["step"] for step in result["tool_trace"]] == [1, 2, 3, 4, 5]
+    assert result["stop_reason"] == "max_steps"
+
+
 def test_web_review_save_conflict_recovery_and_md(tmp_path, monkeypatch):
     store_settings = SettingsStore(tmp_path / "settings.json")
     store_settings.save_ai("https://example.com/v1", "fake-model", "sk-test-1234")
@@ -134,6 +194,8 @@ def test_web_review_save_conflict_recovery_and_md(tmp_path, monkeypatch):
     consent = client.get(f"/app/records/{source_id}/review")
     assert consent.status_code == 200
     assert "复核前确认" in consent.text
+    assert "example.com" in consent.text
+    assert "fake-model" in consent.text
 
     started = client.post(
         f"/app/records/{source_id}/review/run",

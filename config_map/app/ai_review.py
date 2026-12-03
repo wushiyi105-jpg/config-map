@@ -407,7 +407,7 @@ def run_review(record: dict[str, Any], client: ModelClient, model_label: str = "
         }
     ]
     stop_reason = "step_limit"
-    for step_no in range(2, MAX_STEPS + 2):
+    for step_no in range(2, MAX_STEPS + 1):
         try:
             raw = client.plan_trace(context, history)
             decision = PlanDecision.model_validate(raw)
@@ -475,6 +475,18 @@ def run_review(record: dict[str, Any], client: ModelClient, model_label: str = "
     judgment = _parse_judgment(client.judge_trace(context, history), context, history)
     explanation = _parse_explanation(client.explain_trace(context, history, judgment), context, history)
     memo = _parse_memo(client.generate_memo(context, history, judgment, explanation), context, history)
+    return compose_result(context, history, judgment, explanation, memo, stop_reason, model_label)
+
+
+def compose_result(
+    context: dict[str, Any],
+    history: list[dict[str, Any]],
+    judgment: dict[str, Any],
+    explanation: dict[str, Any],
+    memo: dict[str, Any],
+    stop_reason: str,
+    model_label: str = "",
+) -> dict[str, Any]:
     severity_label = {
         "none": "无风险",
         "low": "低风险",

@@ -36,6 +36,10 @@
       <div class="cardhead"><h2>复核前确认</h2><span class="pill {{ 'ok' if ai.configured else 'warn' }}">{{ '模型已配置' if ai.configured else '模型未配置' }}</span></div>
       <p>本次会发送：矩阵状态/标题/摘要、环境与键清单、指标计数、问题类型与建议、整体统计和工具返回。</p>
       <p class="muted">不发送模型 Key、设置、原始表单和环境示例值。模型供应商由你在模型设置里填写。</p>
+      <p>本次请求目的地：<code>{{ destination or ai.base_url or '未配置' }}</code> · 模型：<code>{{ ai.model or '未配置' }}</code></p>
+      {% if task %}
+      <p class="muted">这份记录已有任务 <a href="/app/review-tasks/{{ task.task_id }}">{{ task.task_id }}</a>（{{ task.status }}）；再次提交会复用同一个任务。</p>
+      {% endif %}
       <form method="post" action="/app/records/{{ source.id }}/review/run">
         <label class="checkline"><input type="checkbox" name="confirm" value="yes" required> 我已核对发送范围，同意让模型读取这些业务字段</label>
         <div class="actionline">

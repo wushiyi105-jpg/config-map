@@ -14,9 +14,9 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from config_map import __version__
-from config_map.adapters.db import ReviewConflict, RevisionConflict, init_db, store
+from config_map.adapters.db import ReviewConflict, RevisionConflict, TaskConflict, init_db, store
 from config_map.adapters.model_api import OpenAICompatibleClient
-from config_map.app import ai_review
+from config_map.app import ai_review, review_task
 from config_map.app.assistant import generate_draft
 from config_map.app.service import DomainError, execute, sanitize_fields
 from config_map.domain.engine import pack_artifacts
@@ -231,14 +231,60 @@ def record_detail(request: Request, record_id: str):
     return TEMPLATES.TemplateResponse(request, "record.html", {"rec": rec})
 
 
+SENT_SCOPE = {
+    "fields": "矩阵状态/标题/摘要、环境与键清单、指标计数、问题类型与建议、整体统计和工具返回",
+    "excluded": "模型 Key、设置、原始表单和环境示例值",
+}
+
+
+def _record_token(rec: dict[str, Any]) -> str:
+    return str(rec.get("updated_at") or rec.get("created_at") or "")
+
+
 def _review_entry_context(
     request: Request,
     source: dict[str, Any],
     error: str = "",
     saved: bool = False,
 ) -> dict[str, Any]:
+    config = settings_store.ai_config()
     return {"p": PRODUCT, "ai": settings_store.ai_view(), "source": source, "review": None,
-            "error": error, "saved": saved}
+            "error": error, "saved": saved,
+            "destination": review_task.destination_label(config) if config else "",
+            "task": store.latest_task(source["id"]),
+            "nonce": f"{source['id']}:{_record_token(source)}"}
+
+
+def _persist(state: dict[str, Any], expected: int) -> None:
+    store.update_task(state, expected)
+
+
+def _drive_task(state: dict[str, Any], source: dict[str, Any], config: dict[str, str]) -> dict[str, Any]:
+    """一次请求最多推进 12 步；每步落检查点，失败可恢复。"""
+    client = build_model_client(config)
+    for _ in range(12):
+        if state["status"] != "running":
+            break
+        if state["source_revision"] != _record_token(source):
+            expected = int(state["version"])
+            state["version"] = expected + 1
+            state["status"] = "stale"
+            state["last_error"] = "源记录在任务开始后被修改；请重新发起复核，不要沿用旧结论"
+            state["updated_at"] = review_task.now()
+            _persist(state, expected)
+            break
+        expected = int(state["version"])
+        state = review_task.advance(state, source, client, config)
+        _persist(state, expected)
+        if state["status"] == "done":
+            review_id = store.save_review(state["result"])
+            expected = int(state["version"])
+            state["version"] = expected + 1
+            state["review_id"] = review_id
+            state["updated_at"] = review_task.now()
+            _persist(state, expected)
+            break
+    return state
 
 
 @app.get("/app/records/{record_id}/review", response_class=HTMLResponse)
@@ -263,16 +309,121 @@ def review_run(request: Request, record_id: str):
             _review_entry_context(request, source, "尚未保存完整的 Base URL、模型名和 Key，先到模型设置配置。"),
             status_code=400,
         )
+    state = review_task.new_task(source, config, config["model"], SENT_SCOPE,
+                                 f"{record_id}:{_record_token(source)}", _record_token(source))
+    state, _created = store.create_task(state)
+    if state["status"] == "done" and state.get("review_id"):
+        return RedirectResponse(f"/app/reviews/{state['review_id']}", status_code=303)
+    if state["status"] == "cancelled":
+        state["status"] = "running"
+        state["last_error"] = ""
     try:
-        result = ai_review.run_review(source, build_model_client(config), config["model"])
-    except ModelError as exc:
-        return TEMPLATES.TemplateResponse(
-            request, "ai_review.html", _review_entry_context(request, source, exc.message), status_code=502)
-    except ai_review.ReviewError as exc:
-        return TEMPLATES.TemplateResponse(
-            request, "ai_review.html", _review_entry_context(request, source, str(exc)), status_code=400)
-    review_id = store.save_review(result)
-    return RedirectResponse(f"/app/reviews/{review_id}", status_code=303)
+        state = _drive_task(state, source, config)
+    except TaskConflict:
+        state = store.get_task(state["task_id"]) or state
+    if state["status"] == "done" and state.get("review_id"):
+        return RedirectResponse(f"/app/reviews/{state['review_id']}", status_code=303)
+    return RedirectResponse(f"/app/review-tasks/{state['task_id']}", status_code=303)
+
+
+@app.get("/app/review-tasks/{task_id}", response_class=HTMLResponse)
+def review_task_page(request: Request, task_id: str):
+    state = store.get_task(task_id)
+    if state is None:
+        return TEMPLATES.TemplateResponse(request, "not_found.html", {"p": PRODUCT, "path": request.url.path},
+                                          status_code=404)
+    source = store.get(str(state.get("record_id", "")))
+    return TEMPLATES.TemplateResponse(request, "review_task.html", {
+        "p": PRODUCT, "ai": settings_store.ai_view(), "task": state, "source": source,
+        "error": "", "destination": state.get("destination", ""),
+    })
+
+
+@app.post("/app/review-tasks/{task_id}/advance")
+def review_task_advance(request: Request, task_id: str):
+    state = store.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    config = settings_store.ai_config()
+    source = store.get(str(state.get("record_id", "")))
+    if config is None or source is None:
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    if state["status"] in ("done", "cancelled", "stale"):
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    if state["status"] == "paused":
+        expected = int(state["version"])
+        state["version"] = expected + 1
+        state["status"] = "running"
+        state["last_error"] = ""
+        state["deadline_at"] = (datetime.now(timezone.utc) + review_task.TASK_TTL).isoformat()
+        _persist(state, expected)
+    try:
+        state = _drive_task(state, source, config)
+    except TaskConflict:
+        pass
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/cancel")
+def review_task_cancel(request: Request, task_id: str):
+    state = store.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    try:
+        store.cancel_task(state, int(state["version"]))
+    except TaskConflict:
+        pass
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/resume")
+def review_task_resume(request: Request, task_id: str):
+    state = store.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    config = settings_store.ai_config()
+    if config is None:
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    if review_task.config_fingerprint(config) != state["config_fingerprint"]:
+        return TEMPLATES.TemplateResponse(request, "review_task.html", {
+            "p": PRODUCT, "ai": settings_store.ai_view(), "task": state,
+            "source": store.get(str(state.get("record_id", ""))),
+            "error": "模型目的地或模型名已改变。请先核对新目的地，再点“确认新目的地并继续”。",
+            "destination": state.get("destination", ""),
+        }, status_code=409)
+    expected = int(state["version"])
+    state["version"] = expected + 1
+    state["status"] = "running"
+    state["last_error"] = ""
+    state["deadline_at"] = (datetime.now(timezone.utc) + review_task.TASK_TTL).isoformat()
+    _persist(state, expected)
+    source = store.get(str(state.get("record_id", "")))
+    if source is not None:
+        try:
+            state = _drive_task(state, source, config)
+        except TaskConflict:
+            pass
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+
+
+@app.post("/app/review-tasks/{task_id}/reconfirm")
+def review_task_reconfirm(request: Request, task_id: str):
+    state = store.get_task(task_id)
+    if state is None:
+        return RedirectResponse("/app/records", status_code=303)
+    config = settings_store.ai_config()
+    if config is None:
+        return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
+    expected = int(state["version"])
+    state["version"] = expected + 1
+    state["config_fingerprint"] = review_task.config_fingerprint(config)
+    state["destination"] = review_task.destination_label(config)
+    state["model_label"] = config["model"]
+    state["status"] = "running"
+    state["last_error"] = ""
+    state["deadline_at"] = (datetime.now(timezone.utc) + review_task.TASK_TTL).isoformat()
+    _persist(state, expected)
+    return RedirectResponse(f"/app/review-tasks/{task_id}", status_code=303)
 
 
 @app.get("/app/reviews/{review_id}", response_class=HTMLResponse)
