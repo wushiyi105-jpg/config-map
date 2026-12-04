@@ -229,7 +229,7 @@ class SqlStore:
             return dict(row.result or {})
 
     def update_task(self, state: dict[str, Any], expected_version: int) -> None:
-        execution_owner = str(state.get("_execution_owner") or state.get("lease_owner") or "")
+        execution_owner = str(state.get("_execution_owner") or "")
         with SessionLocal.begin() as db:
             row = db.get(Record, state["task_id"])
             latest = dict(row.result or {}) if row is not None else {}
@@ -295,7 +295,7 @@ class SqlStore:
             now_iso = datetime.now(timezone.utc).isoformat()
             active = str(latest.get("lease_until") or "") > now_iso
             current_owner = str(latest.get("lease_owner") or "")
-            execution_owner = owner or str(state.get("lease_owner") or "")
+            execution_owner = owner or str(state.get("_execution_owner") or "")
             if active and current_owner and current_owner != execution_owner:
                 raise TaskConflict(state["task_id"])
             lease_owner = current_owner if active else (execution_owner or uuid4().hex)

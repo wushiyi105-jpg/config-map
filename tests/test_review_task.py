@@ -307,6 +307,9 @@ def test_active_lease_blocks_second_worker_and_expired_lease_can_be_taken_over()
     with pytest.raises(TaskConflict):
         store.claim_task(fresh, owner="worker-b")
     assert model.calls == 0
+    # 不传 owner 时也不能从数据库快照继承 A 的 lease_owner。
+    with pytest.raises(TaskConflict):
+        store.claim_task(dict(fresh))
 
     with SessionLocal.begin() as db:
         row = db.get(Record, state["task_id"])

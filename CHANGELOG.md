@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.1.10 · 2026-12-04
+
+- D2 收紧：`claim_task` / `update_task` 不再以数据库 `lease_owner` 作为执行者兜底；即使调用方忘记传 owner，活跃租约也会拒绝第二个执行者，避免 B 继承 A 的 owner。
+- 补测试：同一个活跃租约下，B 不传 owner 直接 `claim_task` 仍必须 `TaskConflict`。
+- 全量 pytest、ruff、mypy 通过。
+
 ## 0.1.9 · 2026-12-04
 
 - D2：`claim_task` 增加显式执行者 owner，执行者不再沿用数据库快照里的 `lease_owner`；活跃租约下第二执行者直接冲突，过期租约才允许接管。
