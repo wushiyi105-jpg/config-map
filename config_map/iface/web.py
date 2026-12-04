@@ -339,6 +339,8 @@ def _drive_task(state: dict[str, Any], source: dict[str, Any], config: dict[str,
     state = _finalize_existing_review(state)
     if state.get("status") == "done":
         return state
+    execution_owner = uuid4().hex
+    state["_execution_owner"] = execution_owner
     client = build_model_client(config)
     for _ in range(12):
         if state["status"] != "running":
@@ -352,7 +354,7 @@ def _drive_task(state: dict[str, Any], source: dict[str, Any], config: dict[str,
             _persist(state, expected)
             break
         try:
-            state = store.claim_task(state)
+            state = store.claim_task(state, owner=execution_owner)
         except TaskBudget:
             state = store.get_task(state["task_id"]) or state
             break

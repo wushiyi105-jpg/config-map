@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
 from test_ai_review import FakeReviewModel, _record
 
 from config_map.adapters.db import Record, ReviewConflict, SessionLocal, TaskConflict, store
@@ -288,3 +289,65 @@ def test_completed_task_without_reference_finalizes_without_model(monkeypatch):
     assert fixed["review_id"] == "review-T-CRASH"
     assert writes == [("T-CRASH", 3)]
     assert state["review_id"] == ""
+
+
+def test_active_lease_blocks_second_worker_and_expired_lease_can_be_taken_over():
+    record = _source("CM-LEASE")
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "lease-key", review_task.now()
+    )
+    store.create_task(state)
+    first = store.claim_task(dict(state), owner="worker-a")
+    assert first["lease_owner"] == "worker-a"
+    assert first["model_calls"] == 1
+
+    fresh = store.get_task(state["task_id"])
+    assert fresh is not None
+    model = CountingModel()
+    with pytest.raises(TaskConflict):
+        store.claim_task(fresh, owner="worker-b")
+    assert model.calls == 0
+
+    with SessionLocal.begin() as db:
+        row = db.get(Record, state["task_id"])
+        assert row is not None
+        stale = dict(row.result or {})
+        stale["lease_until"] = "2000-01-01T00:00:00+00:00"
+        row.result = stale
+
+    taken = store.claim_task(store.get_task(state["task_id"]), owner="worker-b")
+    assert taken["lease_owner"] == "worker-b"
+    assert taken["model_calls"] == 2
+
+    writeback = dict(taken)
+    writeback["lease_owner"] = "worker-a"
+    writeback["_execution_owner"] = "worker-a"
+    with pytest.raises(TaskConflict):
+        store.update_task(writeback, int(taken["version"]))
+
+
+def test_failed_model_releases_lease_and_cancel_blocks_claim():
+    record = _source("CM-LEASE-FAIL")
+    state = review_task.new_task(
+        record, CONFIG, "fake-model", {"fields": "x", "excluded": "y"}, "lease-fail-key", review_task.now()
+    )
+    store.create_task(state)
+    claimed = store.claim_task(dict(state), owner="worker-a")
+    paused = dict(claimed)
+    paused["status"] = "paused"
+    paused["last_error"] = "模型请求超时"
+    paused["version"] = int(claimed["version"]) + 1
+    store.update_task(paused, int(claimed["version"]))
+    latest = store.get_task(state["task_id"])
+    assert latest is not None and latest["status"] == "paused"
+    assert not latest.get("lease_owner")
+    assert not latest.get("lease_until")
+    with pytest.raises(Exception) as exc:
+        store.claim_task(dict(latest), owner="worker-b")
+    assert exc.type.__name__ == "TaskCancelled"
+
+    cancelled = store.cancel_task(dict(latest), int(latest["version"]))
+    assert cancelled["status"] == "cancelled"
+    with pytest.raises(Exception) as exc:
+        store.claim_task(dict(cancelled), owner="worker-b")
+    assert exc.type.__name__ == "TaskCancelled"

@@ -229,6 +229,7 @@ class SqlStore:
             return dict(row.result or {})
 
     def update_task(self, state: dict[str, Any], expected_version: int) -> None:
+        execution_owner = str(state.get("_execution_owner") or state.get("lease_owner") or "")
         with SessionLocal.begin() as db:
             row = db.get(Record, state["task_id"])
             latest = dict(row.result or {}) if row is not None else {}
@@ -238,12 +239,13 @@ class SqlStore:
                 state.get("status") == "running"
                 and lease_until > datetime.now(timezone.utc).isoformat()
                 and lease_owner
-                and lease_owner != str(state.get("lease_owner") or "")
+                and lease_owner != execution_owner
             ):
                 raise TaskConflict(state["task_id"])
             if state.get("status") != "running":
                 state.pop("lease_owner", None)
                 state.pop("lease_until", None)
+            payload = {key: value for key, value in state.items() if key != "_execution_owner"}
             changed = cast(CursorResult[Any], db.execute(
                 update(Record)
                 .where(
@@ -251,13 +253,16 @@ class SqlStore:
                     Record.kind == "config-task",
                     Record.result["version"].as_integer() == expected_version,
                 )
-                .values(result=state, status=state["status"], updated_at=datetime.now(timezone.utc))
+                .values(result=payload, status=state["status"], updated_at=datetime.now(timezone.utc))
             ))
             if changed.rowcount != 1:
                 raise TaskConflict(state["task_id"])
 
-    def claim_task(self, state: dict[str, Any]) -> dict[str, Any]:
-        """调用模型前在数据库里抢占一次执行权；失败时不发起模型调用。"""
+    def claim_task(self, state: dict[str, Any], owner: str = "") -> dict[str, Any]:
+        """调用模型前在数据库里抢占一次执行权；失败时不发起模型调用。
+
+        owner 是本次请求独立的执行者令牌，不从数据库快照里的 lease_owner 继承。
+        """
         with SessionLocal.begin() as db:
             row = db.get(Record, state["task_id"])
             if row is None or row.kind != "config-task":
@@ -290,21 +295,25 @@ class SqlStore:
             now_iso = datetime.now(timezone.utc).isoformat()
             active = str(latest.get("lease_until") or "") > now_iso
             current_owner = str(latest.get("lease_owner") or "")
-            if active and current_owner and current_owner != str(state.get("lease_owner") or ""):
+            execution_owner = owner or str(state.get("lease_owner") or "")
+            if active and current_owner and current_owner != execution_owner:
                 raise TaskConflict(state["task_id"])
+            lease_owner = current_owner if active else (execution_owner or uuid4().hex)
             latest["version"] = int(latest["version"]) + 1
             latest["model_calls"] = int(latest.get("model_calls", 0)) + 1
-            latest["lease_owner"] = current_owner if active else uuid4().hex
+            latest["lease_owner"] = lease_owner
             latest["lease_until"] = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
             latest["updated_at"] = datetime.now(timezone.utc).isoformat()
+            payload = {key: value for key, value in latest.items() if key != "_execution_owner"}
             changed = cast(CursorResult[Any], db.execute(
                 update(Record)
                 .where(Record.id == state["task_id"], Record.kind == "config-task",
                        Record.result["version"].as_integer() == int(state.get("version", 0)))
-                .values(result=latest, status="running", updated_at=datetime.now(timezone.utc))
+                .values(result=payload, status="running", updated_at=datetime.now(timezone.utc))
             ))
             if changed.rowcount != 1:
                 raise TaskConflict(state["task_id"])
+            latest["_execution_owner"] = lease_owner
             return latest
 
     def cancel_task(self, state: dict[str, Any], expected_version: int) -> dict[str, Any]:
